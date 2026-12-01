@@ -1,0 +1,9 @@
+# Lindungi kredensial & token sensitif agar tidak ikut ter-push ke GitHub
+sparepart-store/config/database.php
+sparepart-store/config/telegram.php
+
+# Log & file upload runtime
+sparepart-store/logs/*.log
+sparepart-store/uploads/products/*
+sparepart-store/uploads/receipts/*
+!sparepart-store/uploads/.htaccess

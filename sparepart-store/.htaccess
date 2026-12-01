@@ -1,0 +1,26 @@
+# Sparepart Store Management System — Apache Security & Routing
+Options -Indexes
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Blokir akses langsung ke folder sensitif
+    RewriteRule ^(config|core|modules|database|logs|docs)/ - [F,L]
+
+    # Blokir file sensitif (.sql, .log, .md, .env, .example)
+    RewriteRule \.(sql|log|md|env|example\.php)$ - [F,L]
+</IfModule>
+
+# Header keamanan dasar
+<IfModule mod_headers.c>
+    Header set X-Content-Type-Options "nosniff"
+    Header set X-Frame-Options "SAMEORIGIN"
+    Header set X-XSS-Protection "1; mode=block"
+</IfModule>
+
+# Nonaktifkan eksekusi PHP di folder uploads
+<FilesMatch "\.(php|phtml|php3|php4|php5|phar)$">
+    <IfModule mod_authz_core.c>
+        # Hanya berlaku jika ditaruh di uploads/.htaccess, lihat juga uploads/.htaccess
+    </IfModule>
+</FilesMatch>
