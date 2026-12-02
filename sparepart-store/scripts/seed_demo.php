@@ -25,6 +25,11 @@ if ($apiKey === '') {
 }
 
 /**
+ * Helper HTTP: panggil endpoint REST API dan kembalikan status + body.
+ *
+ * @param string     $method  GET / POST / DELETE
+ * @param string     $path    Path relatif, mis. '/products'
+ * @param array|null $payload Data JSON yang dikirim (null = tanpa body)
  * @return array{status:int, body:mixed}
  */
 function api(string $method, string $path, ?array $payload = null): array
@@ -68,6 +73,10 @@ function api(string $method, string $path, ?array $payload = null): array
     return ['status' => $status, 'body' => $body];
 }
 
+/**
+ * Pastikan respons API sukses (HTTP < 400 dan ok = true).
+ * Bila gagal, script berhenti agar data demo tidak setengah jadi.
+ */
 function check(array $res, string $label): array
 {
     if ($res['status'] >= 400 || !is_array($res['body']) || empty($res['body']['ok'])) {
@@ -81,7 +90,8 @@ function check(array $res, string $label): array
 echo "API: {$baseUrl}\n\n";
 
 // ---------------------------------------------------------------------------
-// 1. Supplier
+// 1. Supplier — dibuat hanya bila namanya belum ada (idempotent).
+//    $supplierByName dipakai sebagai peta nama -> id untuk langkah berikutnya.
 // ---------------------------------------------------------------------------
 $supplierData = [
     ['name' => 'PT Digital Nusantara', 'contact_person' => 'Rudi Hartono', 'phone' => '021-5550101', 'email' => 'sales@digitalnusantara.co.id', 'address' => 'Jakarta Pusat'],
@@ -105,7 +115,7 @@ foreach ($supplierData as $s) {
 }
 
 // ---------------------------------------------------------------------------
-// 2. Pelanggan
+// 2. Pelanggan — pola sama: cocokkan berdasarkan nama agar aman diulang.
 // ---------------------------------------------------------------------------
 $customerData = [
     ['name' => 'Budi Santoso', 'phone' => '0812-3456-7890', 'address' => 'Jl. Merdeka No. 10, Jakarta'],
@@ -130,7 +140,8 @@ foreach ($customerData as $c) {
 }
 
 // ---------------------------------------------------------------------------
-// 3. Produk
+// 3. Produk — SKU dipakai sebagai kunci unik.
+//    category_id & brand_id dicari dari nama kategori/merek yang sudah ada.
 // ---------------------------------------------------------------------------
 $productData = [
     ['sku' => 'CPU-INT-I5-12400F', 'name' => 'Intel Core i5-12400F', 'category' => 'Processor', 'brand' => 'Intel', 'cost_price' => 1850000, 'sell_price' => 2150000, 'stock' => 8, 'min_stock' => 2, 'unit' => 'pcs'],
@@ -196,7 +207,8 @@ foreach ($productData as $p) {
 }
 
 // ---------------------------------------------------------------------------
-// 4. Transaksi penjualan contoh (hanya jika belum ada transaksi)
+// 4. Transaksi penjualan contoh — hanya dibuat sekali (bila belum ada transaksi),
+//    supaya stok dan laporan tidak bertambah setiap script dijalankan.
 // ---------------------------------------------------------------------------
 $transactions = check(api('GET', '/transactions'), 'daftar transaksi');
 if ($transactions !== []) {
@@ -221,6 +233,7 @@ if ($transactions !== []) {
     ];
 
     foreach ($demoSales as $sale) {
+        // Ubah daftar SKU menjadi format yang diminta API: product_id + qty.
         $items = [];
         $total = 0;
         foreach ($sale['items'] as $item) {

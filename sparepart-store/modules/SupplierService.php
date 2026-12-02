@@ -1,8 +1,16 @@
 <?php
+/**
+ * SupplierService.php — Data pemasok (supplier) barang.
+ *
+ * Supplier dipakai di modul pembelian (purchases). Supplier tidak bisa dihapus
+ * bila sudah dipakai pada dokumen pembelian agar riwayat tetap utuh.
+ */
+
 declare(strict_types=1);
 
 class SupplierService
 {
+    /** Daftar supplier + jumlah pembelian yang pernah dilakukan. */
     public static function list(bool $onlyActive = false): array
     {
         $sql = 'SELECT s.*, (SELECT COUNT(*) FROM purchases p WHERE p.supplier_id = s.id) AS purchase_count
@@ -14,8 +22,10 @@ class SupplierService
         return Database::fetchAll($sql);
     }
 
+    /** Simpan supplier: UPDATE bila $id diisi, INSERT bila null. */
     public static function save(?int $id, array $data, ?int $actorId = null): int
     {
+        // Ambil & bersihkan input; email kosong disimpan sebagai NULL.
         $name = trim((string) ($data['name'] ?? ''));
         if ($name === '') {
             throw new InvalidArgumentException('Nama supplier wajib diisi.');
@@ -35,6 +45,7 @@ class SupplierService
             Logger::audit($actorId, 'update_supplier', 'suppliers', $id, null, ['name' => $name]);
             return $id;
         }
+
         $newId = Database::insert(
             'INSERT INTO suppliers (name, contact_person, phone, email, address, notes, is_active) VALUES (?, ?, ?, ?, ?, ?, ?)',
             [$name, $cp, $phone, $email, $address, $notes, $isActive]
@@ -43,6 +54,7 @@ class SupplierService
         return $newId;
     }
 
+    /** Hapus supplier, ditolak bila sudah punya riwayat pembelian. */
     public static function delete(int $id, ?int $actorId = null): void
     {
         $used = Database::fetchOne('SELECT COUNT(*) AS cnt FROM purchases WHERE supplier_id = ?', [$id]);

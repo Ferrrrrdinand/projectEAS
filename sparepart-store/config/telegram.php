@@ -1,6 +1,12 @@
 <?php
 /**
- * Konfigurasi Telegram Bot API — dibaca dari .env
+ * telegram.php — Konfigurasi bot Telegram.
+ *
+ * bot_token      : token rahasia dari @BotFather (jangan pernah di-commit).
+ * bot_username   : username bot, mis. PROJECT_EAS_BOT.
+ * webhook_secret : kunci verifikasi header X-Telegram-Bot-Api-Secret-Token.
+ * webhook_url    : URL publik endpoint webhook.
+ * register_code  : kode rahasia untuk perintah /daftar (naik jadi owner).
  */
 
 declare(strict_types=1);

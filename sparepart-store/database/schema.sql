@@ -9,7 +9,8 @@ SET TIME_ZONE = '+07:00';
 SET FOREIGN_KEY_CHECKS = 0;
 
 -- ----------------------------------------------------------------------------
--- 1. users
+-- 1. users — akun pengguna (owner/admin/kasir/gudang). Kolom telegram_user_id
+--    menautkan akun dengan bot; password_hash disimpan dalam bentuk hash bcrypt.
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `users` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -32,7 +33,7 @@ CREATE TABLE IF NOT EXISTS `users` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ----------------------------------------------------------------------------
--- 2. categories
+-- 2. categories — kategori barang (Processor, RAM, VGA, ...). slug dipakai untuk URL.
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `categories` (
     `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -49,7 +50,7 @@ CREATE TABLE IF NOT EXISTS `categories` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ----------------------------------------------------------------------------
--- 3. brands
+-- 3. brands — merek barang (Intel, ASUS, Logitech, ...).
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `brands` (
     `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -66,7 +67,8 @@ CREATE TABLE IF NOT EXISTS `brands` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ----------------------------------------------------------------------------
--- 4. products
+-- 4. products — tabel utama barang. category_id & brand_id adalah FOREIGN KEY
+--    ke tabel induknya; stock = stok terkini, min_stock = batas peringatan restock.
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `products` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -99,7 +101,7 @@ CREATE TABLE IF NOT EXISTS `products` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ----------------------------------------------------------------------------
--- 5. suppliers
+-- 5. suppliers — pemasok barang yang dipakai pada dokumen pembelian.
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `suppliers` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -118,7 +120,7 @@ CREATE TABLE IF NOT EXISTS `suppliers` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ----------------------------------------------------------------------------
--- 6. customers
+-- 6. customers — data pelanggan untuk transaksi dan histori belanja.
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `customers` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -135,7 +137,7 @@ CREATE TABLE IF NOT EXISTS `customers` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ----------------------------------------------------------------------------
--- 7. cash_sessions
+-- 7. cash_sessions — sesi kasir (buka/tutup kas) untuk hitung selisih uang tunai.
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `cash_sessions` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -155,7 +157,7 @@ CREATE TABLE IF NOT EXISTS `cash_sessions` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ----------------------------------------------------------------------------
--- 8. transactions
+-- 8. transactions — header transaksi penjualan (1 baris = 1 nota/invoice).
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `transactions` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -190,7 +192,8 @@ CREATE TABLE IF NOT EXISTS `transactions` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ----------------------------------------------------------------------------
--- 9. transaction_details
+-- 9. transaction_details — rincian item per transaksi. Nama & SKU disimpan
+--    sebagai snapshot agar struk lama tidak berubah saat produk diedit.
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `transaction_details` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -211,7 +214,7 @@ CREATE TABLE IF NOT EXISTS `transaction_details` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ----------------------------------------------------------------------------
--- 10. payments
+-- 10. payments — pembayaran per transaksi (tunai, QRIS, transfer, kartu).
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `payments` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -233,7 +236,8 @@ CREATE TABLE IF NOT EXISTS `payments` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ----------------------------------------------------------------------------
--- 11. stock_movements
+-- 11. stock_movements — kartu stok: catatan setiap perubahan stok beserta
+--     stok sebelum/sesudah agar bisa diaudit.
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `stock_movements` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -257,7 +261,7 @@ CREATE TABLE IF NOT EXISTS `stock_movements` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ----------------------------------------------------------------------------
--- 12. purchases
+-- 12. purchases — header pembelian/PO ke supplier (ordered = belum datang).
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `purchases` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -286,7 +290,7 @@ CREATE TABLE IF NOT EXISTS `purchases` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ----------------------------------------------------------------------------
--- 13. purchase_details
+-- 13. purchase_details — rincian item pembelian + jumlah yang sudah diterima.
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `purchase_details` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -304,7 +308,7 @@ CREATE TABLE IF NOT EXISTS `purchase_details` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ----------------------------------------------------------------------------
--- 14. stock_opnames
+-- 14. stock_opnames — dokumen pemeriksaan stok fisik (stock opname).
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `stock_opnames` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -324,7 +328,7 @@ CREATE TABLE IF NOT EXISTS `stock_opnames` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ----------------------------------------------------------------------------
--- 15. stock_opname_details
+-- 15. stock_opname_details — hasil hitung fisik per produk + selisih terhadap sistem.
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `stock_opname_details` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -342,7 +346,7 @@ CREATE TABLE IF NOT EXISTS `stock_opname_details` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ----------------------------------------------------------------------------
--- 16. transaction_returns
+-- 16. transaction_returns — retur penjualan (barang kembali dari pelanggan).
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `transaction_returns` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -373,7 +377,7 @@ CREATE TABLE IF NOT EXISTS `transaction_returns` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ----------------------------------------------------------------------------
--- 17. expenses
+-- 17. expenses — pengeluaran operasional toko (listrik, sewa, gaji, ...).
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `expenses` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -396,7 +400,7 @@ CREATE TABLE IF NOT EXISTS `expenses` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ----------------------------------------------------------------------------
--- 18. bot_logs
+-- 18. bot_logs — log setiap update Telegram; update_id UNIQUE mencegah proses ganda.
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `bot_logs` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -417,7 +421,7 @@ CREATE TABLE IF NOT EXISTS `bot_logs` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ----------------------------------------------------------------------------
--- 19. settings
+-- 19. settings — konfigurasi toko berbentuk key-value (nama toko, pajak, prefix nota).
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `settings` (
     `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -431,7 +435,7 @@ CREATE TABLE IF NOT EXISTS `settings` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ----------------------------------------------------------------------------
--- 20. audit_logs
+-- 20. audit_logs — jejak audit: aksi apa, oleh siapa, pada tabel/record mana.
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `audit_logs` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -453,7 +457,8 @@ CREATE TABLE IF NOT EXISTS `audit_logs` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ----------------------------------------------------------------------------
--- 21. bot_sessions (State & Keranjang Sementara Kasir Telegram)
+-- 21. bot_sessions — state mesin percakapan bot (langkah wizard, keranjang,
+--     data sementara) karena webhook bersifat stateless.
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `bot_sessions` (
     `telegram_user_id` BIGINT NOT NULL,

@@ -1,17 +1,47 @@
 <?php
+/**
+ * BotHandler.php — Otak bot Telegram.
+ *
+ * File ini menerjemahkan update dari Telegram (pesan teks atau klik tombol)
+ * menjadi aksi aplikasi: cek produk, catat penjualan, tambah/ubah/hapus produk,
+ * dan menampilkan laporan.
+ *
+ * Dua jalur utama di method handle():
+ *   1. Pesan teks  -> dikenali sebagai perintah (/, mis. /produk) atau sebagai
+ *      jawaban langkah wizard (state machine).
+ *   2. Callback    -> klik tombol inline; datanya berupa string seperti
+ *      "ap_cat:1" (ap = add product, cat = kategori, 1 = id kategori).
+ *
+ * State (sedang di langkah apa) disimpan di tabel bot_sessions, bukan di memori,
+ * karena webhook bersifat stateless: setiap pesan datang sebagai request baru.
+ */
+
 declare(strict_types=1);
 
 class BotHandler
 {
+    /** Objek pembungkus Telegram Bot API (kirim pesan, jawab callback). */
     private TelegramApi $api;
 
+    /** Saat dibuat, siapkan objek TelegramApi. */
     public function __construct()
     {
         $this->api = new TelegramApi();
     }
 
+    /**
+     * Titik masuk semua update Telegram.
+     *
+     * Urutan pemrosesan:
+     *   1. Ambil chat_id, id pengguna Telegram, dan isi pesan/tombol.
+     *   2. Cari user di database; kalau belum ada -> daftarkan otomatis (publik).
+     *   3. Tangani perintah global (/start, /menu, /batal, /produk, ...).
+     *   4. Kalau berupa callback -> handleCallback().
+     *   5. Kalau berupa teks -> lanjutkan wizard sesuai current_step di session.
+     */
     public function handle(array $update): void
     {
+        // callback_query = klik tombol inline; message = pesan teks biasa.
         $isCallback = isset($update['callback_query']);
         $msg        = $isCallback ? ($update['callback_query']['message'] ?? []) : ($update['message'] ?? []);
         $from       = $isCallback ? ($update['callback_query']['from'] ?? []) : ($update['message']['from'] ?? []);
@@ -65,7 +95,8 @@ class BotHandler
         $role   = $user['role'];
         $session = $this->getSession($tgUserId, $userId);
 
-        // Normalisasi tombol Reply Keyboard
+        // Tombol reply keyboard dikirim Telegram sebagai teks biasa,
+        // sehingga perlu dipetakan ke nama perintah yang sesuai.
         $mapButtons = [
             '🛒 Transaksi Baru' => '/jual',
             '🔍 Cari Produk'    => '/produk',
@@ -174,7 +205,8 @@ class BotHandler
             return;
         }
 
-        // State Machine teks input
+        // State machine: teks bebas diarahkan ke langkah wizard yang aktif.
+        // Nilai current_step contohnya: addprod_name, editprod_input, pos_input_qty.
         $step = $session['current_step'] ?? 'idle';
         if (str_starts_with($step, 'addprod_')) {
             $this->handleAddProductStep($chatId, $tgUserId, $userId, $text, $session);
@@ -234,8 +266,16 @@ class BotHandler
         $this->sendMainMenu($chatId, $user);
     }
 
+    /**
+     * Tangani klik tombol inline (callback_data).
+     *
+     * Format callback_data memakai prefix agar mudah dibedakan:
+     *   ap_*  = alur tambah produk      ep_* = alur edit produk
+     *   dp_*  = alur hapus produk       pick_prod / pos_* = alur transaksi (POS)
+     */
     private function handleCallback(int|string $chatId, int $tgUserId, int $userId, string $data, array $session): void
     {
+        // Keranjang disimpan sebagai JSON di session, jadi perlu di-decode dulu.
         $cart = json_decode($session['cart_json'] ?? '[]', true) ?: [];
 
         if (str_starts_with($data, 'ap_') || str_starts_with($data, 'ep_') || str_starts_with($data, 'dp_')) {
@@ -342,6 +382,10 @@ class BotHandler
     /**
      * Buat akun otomatis untuk pengguna Telegram yang belum terdaftar (akses publik).
      */
+    /**
+     * Buat akun otomatis untuk pengguna Telegram baru (karena bot terbuka untuk umum).
+     * Role default: admin. Return array user, atau null bila gagal.
+     */
     private function registerPublicUser(int $tgUserId, array $from): ?array
     {
         $name = trim((string) (($from['first_name'] ?? '') . ' ' . ($from['last_name'] ?? '')));
@@ -374,6 +418,12 @@ class BotHandler
         );
     }
 
+    /**
+     * Tangani perintah /daftar <kode>.
+     *
+     * Kode diambil dari .env (TELEGRAM_REGISTER_CODE) dan dibandingkan dengan
+     * hash_equals. Kode benar = akun pengirim dinaikkan menjadi owner.
+     */
     private function handleRegistration(int|string $chatId, int $tgUserId, array $from, string $givenCode): void
     {
         $cfg = require ROOT_PATH . '/config/telegram.php';
@@ -434,6 +484,10 @@ class BotHandler
         }
     }
 
+    /**
+     * Kirim menu utama beserta reply keyboard (tombol permanen di bawah chat).
+     * Reply keyboard dikenali dari key 'keyboard'; tombol inline memakai 'inline_keyboard'.
+     */
     private function sendMainMenu(int|string $chatId, array $user): void
     {
         $storeName = Helper::getSetting('store_name', 'Sparepart Store');
@@ -451,6 +505,7 @@ class BotHandler
         ]);
     }
 
+    /** Kirim daftar SEMUA produk aktif (dipotong otomatis per ~3500 byte). */
     private function sendProductList(int|string $chatId): void
     {
         $products = ProductService::list(['status' => 'active']);
@@ -473,6 +528,13 @@ class BotHandler
      *
      * @param string[] $lines
      */
+    /**
+     * Kirim banyak baris dengan memecah pesan.
+     *
+     * Telegram membatasi panjang pesan (~4096 karakter), jadi baris
+     * dikumpulkan di $buffer; bila melebihi $maxBytes, pesan dikirim lalu
+     * buffer dimulai lagi dari baris berikutnya.
+     */
     private function sendLongMessage(int|string $chatId, array $lines, int $maxBytes = 3500): void
     {
         $buffer = '';
@@ -490,6 +552,11 @@ class BotHandler
         }
     }
 
+    /**
+     * Kirim hasil pencarian produk.
+     * Bila $forPos = true (alur /jual), setiap produk diberi tombol "➕" agar
+     * bisa langsung dipilih sebagai item keranjang.
+     */
     private function sendProductSearch(int|string $chatId, string $keyword, bool $forPos): void
     {
         $products = ProductService::searchForPos($keyword, 8);
@@ -513,6 +580,7 @@ class BotHandler
         $this->api->sendMessage($chatId, implode("\n", $lines), $markup);
     }
 
+    /** Tampilkan isi keranjang + subtotal dan tombol tambah item / bayar. */
     private function sendCartSummary(int|string $chatId, array $cart): void
     {
         $lines = ["🛒 *Keranjang Saat Ini:*"];
@@ -535,6 +603,10 @@ class BotHandler
         ]);
     }
 
+    /**
+     * Tampilkan stok semua produk. Produk yang stoknya <= minimum diurutkan
+     * paling atas dan diberi tanda ⚠️ (usort = urutkan array dengan fungsi sendiri).
+     */
     private function sendStockList(int|string $chatId): void
     {
         $rows = ProductService::list(['status' => 'active']);
@@ -569,6 +641,7 @@ class BotHandler
         $this->sendLongMessage($chatId, $lines);
     }
 
+    /** Ringkasan penjualan hari ini (transaksi, omzet, laba kotor, pengeluaran). */
     private function sendDailyReport(int|string $chatId): void
     {
         $today = date('Y-m-d');
@@ -586,6 +659,7 @@ class BotHandler
     // Tambah produk (wizard)
     // -------------------------------------------------------------------
 
+    /** Mulai wizard tambah produk: set session ke langkah pertama (nama). */
     private function startAddProduct(int|string $chatId, int $tgUserId, int $userId): void
     {
         $this->setSession($tgUserId, $userId, 'addprod_name', [], []);
@@ -595,6 +669,13 @@ class BotHandler
         );
     }
 
+    /**
+     * Lanjutkan wizard tambah produk sesuai langkah yang tersimpan.
+     *
+     * Data yang sudah diisi dikumpulkan di $temp (array sementara) yang
+     * disimpan sebagai JSON di kolom temp_data_json, sehingga tidak hilang
+     * antar-request. switch($step) menentukan langkah mana yang sedang aktif.
+     */
     private function handleAddProductStep(int|string $chatId, int $tgUserId, int $userId, string $text, array $session): void
     {
         $step = (string) ($session['current_step'] ?? 'idle');
@@ -695,6 +776,10 @@ class BotHandler
         $this->api->sendMessage($chatId, "⚠️ Sesi tambah produk tidak dikenal. Ketik /tambahproduk untuk mulai lagi.");
     }
 
+    /**
+     * Tampilkan pilihan kategori sebagai tombol inline (2 kolom).
+     * Tiap tombol membawa callback_data "ap_cat:<id>".
+     */
     private function showAddProductCategories(int|string $chatId, int $tgUserId, int $userId, array $temp): void
     {
         $categories = CategoryBrandService::listCategories(true);
@@ -723,6 +808,7 @@ class BotHandler
         $this->api->sendMessage($chatId, "Langkah 3/8 — Pilih *kategori* produk:", ['inline_keyboard' => $buttons]);
     }
 
+    /** Tampilkan pilihan merek (brand) sebagai tombol inline, callback "ap_brand:<id>". */
     private function showAddProductBrands(int|string $chatId, int $tgUserId, int $userId, array $temp): void
     {
         $brands = CategoryBrandService::listBrands(true);
@@ -751,6 +837,7 @@ class BotHandler
         $this->api->sendMessage($chatId, "Langkah 4/8 — Pilih *merek/brand*:", ['inline_keyboard' => $buttons]);
     }
 
+    /** Ringkasan data produk baru + tombol "Simpan" (ap_save) dan "Batal". */
     private function sendAddProductSummary(int|string $chatId, array $temp): void
     {
         $text = "📋 *Ringkasan Produk Baru*\n\n"
@@ -778,6 +865,7 @@ class BotHandler
     // Edit produk (wizard)
     // -------------------------------------------------------------------
 
+    /** Tampilkan hasil pencarian produk sebagai tombol pilihan untuk diedit. */
     private function showEditProductChoices(int|string $chatId, string $keyword): void
     {
         $rows = ProductService::searchForPos($keyword, 8);
@@ -798,6 +886,7 @@ class BotHandler
         $this->api->sendMessage($chatId, "Pilih produk yang ingin diedit:", ['inline_keyboard' => $buttons]);
     }
 
+    /** Menu edit: tampilkan data produk + tombol field yang bisa diubah. */
     private function showEditProductMenu(int|string $chatId, array $p): void
     {
         $text = "✏️ *Edit Produk*\n\n"
@@ -828,6 +917,7 @@ class BotHandler
     // Hapus produk
     // -------------------------------------------------------------------
 
+    /** Tampilkan hasil pencarian produk sebagai tombol pilihan untuk dihapus. */
     private function showDeleteProductChoices(int|string $chatId, string $keyword): void
     {
         $rows = ProductService::searchForPos($keyword, 8);
@@ -848,6 +938,7 @@ class BotHandler
         $this->api->sendMessage($chatId, "Pilih produk yang ingin *dihapus*:", ['inline_keyboard' => $buttons]);
     }
 
+    /** Tampilkan konfirmasi sebelum produk benar-benar dihapus (aksi permanen). */
     private function confirmDeleteProduct(int|string $chatId, int $productId): void
     {
         $p = ProductService::find($productId);
@@ -873,6 +964,11 @@ class BotHandler
         ]);
     }
 
+    /**
+     * Proses input teks pada alur edit produk (nilai baru untuk field yang dipilih).
+     * Perubahan stok memakai InventoryService agar tercatat di kartu stok;
+     * field lain disimpan lewat ProductService::save().
+     */
     private function handleEditProductStep(int|string $chatId, int $tgUserId, int $userId, string $text, array $session): void
     {
         $step = (string) ($session['current_step'] ?? 'idle');
@@ -978,6 +1074,11 @@ class BotHandler
         }
     }
 
+    /**
+     * Router callback untuk alur admin produk (tambah, edit, hapus).
+     * Setiap blok diawali pengecekan langkah session agar tombol lama tidak
+     * bisa dipakai setelah sesi berubah.
+     */
     private function handleProductAdminCallback(int|string $chatId, int $tgUserId, int $userId, string $data, array $session): void
     {
         $step = (string) ($session['current_step'] ?? 'idle');
@@ -1196,6 +1297,10 @@ class BotHandler
         $this->api->sendMessage($chatId, "⚠️ Aksi tidak dikenal.");
     }
 
+    /**
+     * Buat SKU acak (P- + 6 karakter hex). Dicoba maksimal 5 kali agar
+     * tidak bentrok dengan SKU yang sudah ada; bila tetap gagal, pakai tanggal.
+     */
     private function generateSku(): string
     {
         for ($i = 0; $i < 5; $i++) {
@@ -1207,6 +1312,10 @@ class BotHandler
         return 'P-' . date('ymdHis');
     }
 
+    /**
+     * Ubah input pengguna menjadi angka. Karakter selain digit dibuang,
+     * jadi "Rp 45.000" tetap terbaca 45000. Null bila tidak ada angka.
+     */
     private function parseNumber(string $input): ?float
     {
         $clean = preg_replace('/[^0-9]/', '', $input);
@@ -1216,12 +1325,17 @@ class BotHandler
         return (float) $clean;
     }
 
+    /** Versi integer dari parseNumber(), dipakai untuk stok dan stok minimum. */
     private function parseInt(string $input): ?int
     {
         $number = $this->parseNumber($input);
         return $number === null ? null : (int) $number;
     }
 
+    /**
+     * Ambil session percakapan user. Bila belum ada, buat baris baru dengan
+     * langkah "idle" (tidak sedang dalam wizard apa pun).
+     */
     private function getSession(int $tgUserId, int $userId): array
     {
         $row = Database::fetchOne('SELECT * FROM bot_sessions WHERE telegram_user_id = ? LIMIT 1', [$tgUserId]);
@@ -1235,6 +1349,10 @@ class BotHandler
         return $row;
     }
 
+    /**
+     * Simpan session. ON DUPLICATE KEY UPDATE = INSERT bila belum ada,
+     * UPDATE bila barisnya sudah ada (dijamin oleh UNIQUE telegram_user_id).
+     */
     private function setSession(int $tgUserId, int $userId, string $step, array $cart, array $temp): void
     {
         Database::execute(
@@ -1245,6 +1363,7 @@ class BotHandler
         );
     }
 
+    /** Kembalikan session ke kondisi awal (dipakai /batal dan /menu). */
     private function resetSession(int $tgUserId, int $userId): void
     {
         $this->setSession($tgUserId, $userId, 'idle', [], []);

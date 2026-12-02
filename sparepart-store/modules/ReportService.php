@@ -1,10 +1,28 @@
 <?php
+/**
+ * ReportService.php — Perhitungan laporan: ringkasan laba-rugi, grafik harian,
+ * produk terlaris, dan performa kasir.
+ *
+ * Semua perhitungan dilakukan di sisi database memakai fungsi agregat
+ * (COUNT, SUM, COALESCE) agar cepat dan tidak membebani PHP.
+ */
+
 declare(strict_types=1);
 
 class ReportService
 {
+    /**
+     * Ringkasan keuangan pada rentang tanggal.
+     *
+     * Rumus:
+     *   laba kotor  = SUM((harga jual - harga beli) * qty - diskon) - total diskon
+     *   laba bersih = laba kotor - total pengeluaran
+     *
+     * COALESCE(x, 0) mencegah hasil NULL ketika belum ada data.
+     */
     public static function summary(string $dateFrom, string $dateTo): array
     {
+        // 1. Data penjualan (hanya transaksi berstatus 'completed').
         $sales = Database::fetchOne(
             'SELECT COUNT(*) AS total_transactions,
                     COALESCE(SUM(grand_total), 0) AS total_revenue,
@@ -15,6 +33,7 @@ class ReportService
             [$dateFrom, $dateTo]
         );
 
+        // 2. Laba kotor dari detail transaksi.
         $profit = Database::fetchOne(
             'SELECT COALESCE(SUM((td.unit_price - td.cost_price) * td.qty - td.discount_amount), 0) AS gross_profit
              FROM transaction_details td
@@ -23,6 +42,7 @@ class ReportService
             [$dateFrom, $dateTo]
         );
 
+        // 3. Pembelian barang (status 'received' = barang sudah diterima).
         $purchases = Database::fetchOne(
             'SELECT COALESCE(SUM(grand_total), 0) AS total_purchases
              FROM purchases
@@ -30,6 +50,7 @@ class ReportService
             [$dateFrom, $dateTo]
         );
 
+        // 4. Pengeluaran operasional.
         $expenses = Database::fetchOne(
             'SELECT COALESCE(SUM(amount), 0) AS total_expenses
              FROM expenses
@@ -37,6 +58,7 @@ class ReportService
             [$dateFrom, $dateTo]
         );
 
+        // 5. Nilai retur (uang yang dikembalikan ke pelanggan).
         $returns = Database::fetchOne(
             'SELECT COALESCE(SUM(refund_amount), 0) AS total_refunds
              FROM transaction_returns
@@ -44,6 +66,7 @@ class ReportService
             [$dateFrom, $dateTo]
         );
 
+        // Cast (float) memastikan tipe data konsisten meski driver mengembalikan string.
         $grossProfit = (float) ($profit['gross_profit'] ?? 0) - (float) ($sales['total_discount'] ?? 0);
         $totalExpenses = (float) ($expenses['total_expenses'] ?? 0);
 
@@ -58,6 +81,7 @@ class ReportService
         ];
     }
 
+    /** Omzet harian N hari terakhir untuk grafik (GROUP BY tanggal). */
     public static function dailySalesChart(int $days = 14): array
     {
         return Database::fetchAll(
@@ -73,9 +97,16 @@ class ReportService
         );
     }
 
+    /**
+     * Produk terlaris / paling sedikit terjual.
+     *
+     * $order divalidasi ke 'ASC' atau 'DESC' sebelum ditempel ke SQL,
+     * karena nama kolom arah urutan tidak bisa memakai placeholder "?".
+     */
     public static function topProducts(string $dateFrom, string $dateTo, string $order = 'DESC', int $limit = 10): array
     {
         $dir = strtoupper($order) === 'ASC' ? 'ASC' : 'DESC';
+
         return Database::fetchAll(
             "SELECT p.id, p.sku, p.name, p.stock,
                     COALESCE(SUM(td.qty), 0) AS qty_sold,
@@ -93,6 +124,7 @@ class ReportService
         );
     }
 
+    /** Jumlah transaksi & omzet per kasir pada rentang tanggal. */
     public static function cashierPerformance(string $dateFrom, string $dateTo): array
     {
         return Database::fetchAll(

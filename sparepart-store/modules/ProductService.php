@@ -1,15 +1,31 @@
 <?php
+/**
+ * ProductService.php — Logika data produk (barang) sparepart.
+ *
+ * Berisi pencarian, penyimpanan (tambah/ubah), penghapusan, dan pencarian
+ * khusus kasir (POS). Tabel utama: `products`, berelasi ke `categories`
+ * dan `brands` memakai JOIN.
+ */
+
 declare(strict_types=1);
 
 class ProductService
 {
+    /**
+     * Daftar produk dengan filter opsional.
+     *
+     * Teknik menyusun WHERE secara dinamis:
+     *   $where  = potongan kondisi SQL,
+     *   $params = nilai untuk placeholder "?" (urutan harus sama dengan $where).
+     * Di akhir, kondisi digabung dengan implode(' AND ', ...).
+     */
     public static function list(array $filters = []): array
     {
-        $where = ['1=1'];
+        $where = ['1=1']; // kondisi dasar agar penggabungan AND selalu valid
         $params = [];
 
         if (!empty($filters['search'])) {
-            $q = '%' . trim($filters['search']) . '%';
+            $q = '%' . trim($filters['search']) . '%'; // tanda % = wildcard LIKE
             $where[] = '(p.name LIKE ? OR p.sku LIKE ? OR p.barcode LIKE ?)';
             $params[] = $q;
             $params[] = $q;
@@ -28,6 +44,7 @@ class ProductService
             $params[] = $filters['status'];
         }
         if (!empty($filters['low_stock'])) {
+            // Stok menipis: stok sudah menyentuh atau di bawah batas minimum.
             $where[] = 'p.stock <= p.min_stock';
         }
 
@@ -38,6 +55,8 @@ class ProductService
                 WHERE ' . implode(' AND ', $where) . '
                 ORDER BY p.id DESC';
 
+        // LIMIT tidak bisa memakai placeholder pada beberapa driver,
+        // jadi nilainya di-cast ke int (aman dari injection) lalu ditempel.
         if (!empty($filters['limit'])) {
             $sql .= ' LIMIT ' . (int) $filters['limit'];
         }
@@ -45,6 +64,7 @@ class ProductService
         return Database::fetchAll($sql, $params);
     }
 
+    /** Ambil satu produk lengkap dengan nama kategori & merek. Null bila tidak ada. */
     public static function find(int $id): ?array
     {
         return Database::fetchOne(
@@ -57,15 +77,23 @@ class ProductService
         );
     }
 
+    /**
+     * Pencarian untuk kasir (POS) dan bot.
+     *
+     * Keunikan: bila pengguna mengetik angka, angka itu dianggap nomor ID
+     * produk sehingga cukup ketik "6" untuk menemukan produk #6.
+     * Hanya produk berstatus "active" yang muncul.
+     */
     public static function searchForPos(string $keyword, int $limit = 10): array
     {
         $kw = trim($keyword);
         if ($kw === '') {
             return [];
         }
+
         $like = '%' . $kw . '%';
-        // Input angka diperlakukan sebagai ID produk agar pencarian lebih singkat.
-        $id = ctype_digit($kw) ? (int) $kw : 0;
+        $id = ctype_digit($kw) ? (int) $kw : 0; // ctype_digit: true bila semuanya angka
+
         return Database::fetchAll(
             'SELECT p.id, p.sku, p.barcode, p.name, p.sell_price, p.cost_price, p.stock, p.min_stock, p.unit,
                     c.name AS category_name, b.name AS brand_name
@@ -79,10 +107,17 @@ class ProductService
         );
     }
 
+    /**
+     * Simpan produk: UPDATE bila $id ada, INSERT bila $id null.
+     *
+     * @param array|null $imageFile File gambar dari form upload (opsional)
+     * @return int ID produk
+     */
     public static function save(?int $id, array $data, ?array $imageFile = null, ?int $actorId = null): int
     {
+        // Normalisasi input: trim spasi, cast tipe, dan jaga nilai negatif.
         $sku = trim((string) ($data['sku'] ?? ''));
-        $barcode = trim((string) ($data['barcode'] ?? '')) ?: null;
+        $barcode = trim((string) ($data['barcode'] ?? '')) ?: null; // string kosong jadi NULL
         $name = trim((string) ($data['name'] ?? ''));
         $categoryId = (int) ($data['category_id'] ?? 0);
         $brandId = (int) ($data['brand_id'] ?? 0);
@@ -92,18 +127,23 @@ class ProductService
         $minStock = max(0, (int) ($data['min_stock'] ?? 5));
         $unit = trim((string) ($data['unit'] ?? 'pcs')) ?: 'pcs';
         $description = trim((string) ($data['description'] ?? ''));
-        $status = ($data['status'] ?? 'active') === 'inactive' ? 'inactive' : 'active';
+        $status = ($data['status'] ?? 'active') === 'inactive' ? 'inactive' : 'active'; // whitelist nilai
 
+        // Validasi kolom wajib.
         if ($sku === '' || $name === '' || $categoryId <= 0 || $brandId <= 0) {
             throw new InvalidArgumentException('SKU, nama produk, kategori, dan brand wajib diisi.');
         }
 
+        // Gambar: pertahankan gambar lama bila tidak ada upload baru.
         $imagePath = $data['existing_image'] ?? null;
         if ($imageFile && !empty($imageFile['tmp_name'])) {
             $imagePath = Helper::uploadImage($imageFile, 'products');
         }
 
         if ($id) {
+            // ---------- MODE UPDATE ----------
+            // Catatan: kolom `stock` sengaja TIDAK diubah di sini agar perubahan
+            // stok selalu lewat InventoryService (tercatat di stock_movements).
             Database::execute(
                 'UPDATE products
                  SET sku = ?, barcode = ?, name = ?, category_id = ?, brand_id = ?,
@@ -116,6 +156,9 @@ class ProductService
             return $id;
         }
 
+        // ---------- MODE INSERT ----------
+        // beginTransaction(): semua query di dalamnya harus sukses; jika satu
+        // gagal, rollBack() membatalkan semuanya (atomik).
         $pdo = Database::getInstance();
         $pdo->beginTransaction();
         try {
@@ -125,6 +168,7 @@ class ProductService
                 [$sku, $barcode, $name, $categoryId, $brandId, $costPrice, $sellPrice, $stock, $minStock, $unit, $description, $imagePath, $status]
             );
 
+            // Stok awal dicatat sebagai pergerakan "in" agar kartu stok lengkap.
             if ($stock > 0 && $actorId) {
                 Database::insert(
                     'INSERT INTO stock_movements (product_id, movement_type, qty_change, stock_before, stock_after, reference_type, reference_id, notes, created_by)
@@ -137,18 +181,26 @@ class ProductService
             Logger::audit($actorId, 'create_product', 'products', $newId, null, ['sku' => $sku, 'name' => $name]);
             return $newId;
         } catch (Throwable $e) {
-            $pdo->rollBack();
-            throw $e;
+            $pdo->rollBack(); // batalkan semua perubahan bila ada error
+            throw $e;         // lempar ulang agar pemanggil tahu gagal
         }
     }
 
+    /**
+     * Hapus produk.
+     *
+     * Aturan bisnis:
+     *   - Punya riwayat transaksi/pembelian/opname/retur  -> TOLAK (data histori harus utuh).
+     *   - Hanya punya kartu stok (stock_movements)        -> boleh dihapus beserta kartunya.
+     * Penghapusan kartu stok wajib karena ada foreign key ON DELETE RESTRICT.
+     */
     public static function delete(int $id, ?int $actorId = null): void
     {
-        // Riwayat transaksi/pembelian/retur/penjualan harus tetap utuh: produk tidak boleh dihapus.
         $usedSales = Database::fetchOne('SELECT COUNT(*) AS cnt FROM transaction_details WHERE product_id = ?', [$id]);
         $usedPurch = Database::fetchOne('SELECT COUNT(*) AS cnt FROM purchase_details WHERE product_id = ?', [$id]);
         $usedOpname = Database::fetchOne('SELECT COUNT(*) AS cnt FROM stock_opname_details WHERE product_id = ?', [$id]);
         $usedReturns = Database::fetchOne('SELECT COUNT(*) AS cnt FROM transaction_returns WHERE product_id = ?', [$id]);
+
         if (($usedSales['cnt'] ?? 0) > 0 || ($usedPurch['cnt'] ?? 0) > 0
             || ($usedOpname['cnt'] ?? 0) > 0 || ($usedReturns['cnt'] ?? 0) > 0) {
             throw new RuntimeException('Produk sudah memiliki histori transaksi/pembelian. Ubah status menjadi Nonaktif sebagai gantinya.');
@@ -157,7 +209,7 @@ class ProductService
         $pdo = Database::getInstance();
         $pdo->beginTransaction();
         try {
-            // Kartu stok hanya catatan pergerakan, ikut dihapus bersama produknya.
+            // Urutan penting: hapus anak (stock_movements) dulu, baru induk (products).
             Database::execute('DELETE FROM stock_movements WHERE product_id = ?', [$id]);
             Database::execute('DELETE FROM products WHERE id = ?', [$id]);
             $pdo->commit();

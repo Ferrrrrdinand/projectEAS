@@ -3,6 +3,13 @@
 -- Kompatibel MySQL 5.7+/8.0+ dan MariaDB 10.4+
 -- Import SETELAH database/schema.sql
 -- ============================================================================
+-- Penjelasan sintaks:
+--   CREATE TRIGGER ... BEFORE INSERT ON tabel FOR EACH ROW
+--     -> trigger dijalankan otomatis setiap ada baris baru/berubah/dihapus.
+--   BEFORE dipakai untuk memvalidasi atau merapikan data (NEW = data baru).
+--   AFTER dipakai untuk mencatat audit setelah perubahan tersimpan
+--     (OLD = data sebelum, NEW = data sesudah).
+--
 -- Semua trigger audit menulis ke tabel audit_logs dengan user_id NULL karena
 -- MySQL/MariaDB tidak mengetahui user aplikasi. Pelaku bisnis tetap tercatat
 -- pada kolom created_by/user_id di tabel masing-masing.
@@ -19,6 +26,8 @@ DROP TRIGGER IF EXISTS `trg_products_before_update`;
 
 DELIMITER $$
 
+-- Validasi saat produk baru dibuat: stok/harga tidak boleh negatif,
+-- dan nama/SKU dirapikan dari spasi berlebih.
 CREATE TRIGGER `trg_products_before_insert`
 BEFORE INSERT ON `products`
 FOR EACH ROW
@@ -31,6 +40,7 @@ BEGIN
     END IF;
 END$$
 
+-- Validasi yang sama saat produk diubah.
 CREATE TRIGGER `trg_products_before_update`
 BEFORE UPDATE ON `products`
 FOR EACH ROW
@@ -50,6 +60,7 @@ DROP TRIGGER IF EXISTS `trg_products_after_insert`;
 DROP TRIGGER IF EXISTS `trg_products_after_update`;
 DROP TRIGGER IF EXISTS `trg_products_after_delete`;
 
+-- Catat penambahan produk ke audit_logs.
 CREATE TRIGGER `trg_products_after_insert`
 AFTER INSERT ON `products`
 FOR EACH ROW
@@ -61,6 +72,7 @@ BEGIN
                         'status', NEW.status));
 END$$
 
+-- Catat perubahan produk (termasuk perubahan stok/harga) ke audit_logs.
 CREATE TRIGGER `trg_products_after_update`
 AFTER UPDATE ON `products`
 FOR EACH ROW
@@ -75,6 +87,7 @@ BEGIN
                         'status', NEW.status));
 END$$
 
+-- Catat penghapusan produk ke audit_logs.
 CREATE TRIGGER `trg_products_after_delete`
 AFTER DELETE ON `products`
 FOR EACH ROW
@@ -93,6 +106,7 @@ DROP TRIGGER IF EXISTS `trg_users_after_insert`;
 DROP TRIGGER IF EXISTS `trg_users_after_update`;
 DROP TRIGGER IF EXISTS `trg_users_after_delete`;
 
+-- Audit pembuatan user (password tidak ikut dicatat).
 CREATE TRIGGER `trg_users_after_insert`
 AFTER INSERT ON `users`
 FOR EACH ROW
@@ -103,6 +117,7 @@ BEGIN
                         'telegram_user_id', NEW.telegram_user_id, 'is_active', NEW.is_active));
 END$$
 
+-- Audit perubahan user (role/status).
 CREATE TRIGGER `trg_users_after_update`
 AFTER UPDATE ON `users`
 FOR EACH ROW
@@ -115,6 +130,7 @@ BEGIN
                         'telegram_user_id', NEW.telegram_user_id, 'is_active', NEW.is_active));
 END$$
 
+-- Audit penghapusan user.
 CREATE TRIGGER `trg_users_after_delete`
 AFTER DELETE ON `users`
 FOR EACH ROW
@@ -132,6 +148,7 @@ DROP TRIGGER IF EXISTS `trg_customers_after_insert`;
 DROP TRIGGER IF EXISTS `trg_customers_after_update`;
 DROP TRIGGER IF EXISTS `trg_customers_after_delete`;
 
+-- Audit penambahan pelanggan.
 CREATE TRIGGER `trg_customers_after_insert`
 AFTER INSERT ON `customers`
 FOR EACH ROW
@@ -141,6 +158,7 @@ BEGIN
             JSON_OBJECT('name', NEW.name, 'phone', NEW.phone, 'email', NEW.email));
 END$$
 
+-- Audit perubahan data pelanggan.
 CREATE TRIGGER `trg_customers_after_update`
 AFTER UPDATE ON `customers`
 FOR EACH ROW
@@ -151,6 +169,7 @@ BEGIN
             JSON_OBJECT('name', NEW.name, 'phone', NEW.phone, 'email', NEW.email));
 END$$
 
+-- Audit penghapusan pelanggan.
 CREATE TRIGGER `trg_customers_after_delete`
 AFTER DELETE ON `customers`
 FOR EACH ROW
@@ -167,6 +186,7 @@ DROP TRIGGER IF EXISTS `trg_suppliers_after_insert`;
 DROP TRIGGER IF EXISTS `trg_suppliers_after_update`;
 DROP TRIGGER IF EXISTS `trg_suppliers_after_delete`;
 
+-- Audit penambahan supplier.
 CREATE TRIGGER `trg_suppliers_after_insert`
 AFTER INSERT ON `suppliers`
 FOR EACH ROW
@@ -177,6 +197,7 @@ BEGIN
                         'phone', NEW.phone, 'is_active', NEW.is_active));
 END$$
 
+-- Audit perubahan supplier.
 CREATE TRIGGER `trg_suppliers_after_update`
 AFTER UPDATE ON `suppliers`
 FOR EACH ROW
@@ -189,6 +210,7 @@ BEGIN
                         'phone', NEW.phone, 'is_active', NEW.is_active));
 END$$
 
+-- Audit penghapusan supplier.
 CREATE TRIGGER `trg_suppliers_after_delete`
 AFTER DELETE ON `suppliers`
 FOR EACH ROW
@@ -206,6 +228,7 @@ DROP TRIGGER IF EXISTS `trg_expenses_after_insert`;
 DROP TRIGGER IF EXISTS `trg_expenses_after_update`;
 DROP TRIGGER IF EXISTS `trg_expenses_after_delete`;
 
+-- Audit pencatatan pengeluaran.
 CREATE TRIGGER `trg_expenses_after_insert`
 AFTER INSERT ON `expenses`
 FOR EACH ROW
@@ -216,6 +239,7 @@ BEGIN
                         'amount', NEW.amount, 'payment_method', NEW.payment_method));
 END$$
 
+-- Audit perubahan pengeluaran.
 CREATE TRIGGER `trg_expenses_after_update`
 AFTER UPDATE ON `expenses`
 FOR EACH ROW
@@ -228,6 +252,7 @@ BEGIN
                         'amount', NEW.amount, 'payment_method', NEW.payment_method));
 END$$
 
+-- Audit penghapusan pengeluaran.
 CREATE TRIGGER `trg_expenses_after_delete`
 AFTER DELETE ON `expenses`
 FOR EACH ROW
@@ -245,6 +270,7 @@ DROP TRIGGER IF EXISTS `trg_transactions_after_insert`;
 DROP TRIGGER IF EXISTS `trg_transactions_after_update`;
 DROP TRIGGER IF EXISTS `trg_transactions_after_delete`;
 
+-- Audit transaksi penjualan baru.
 CREATE TRIGGER `trg_transactions_after_insert`
 AFTER INSERT ON `transactions`
 FOR EACH ROW
@@ -256,6 +282,7 @@ BEGIN
                         'status', NEW.status));
 END$$
 
+-- Audit perubahan status transaksi.
 CREATE TRIGGER `trg_transactions_after_update`
 AFTER UPDATE ON `transactions`
 FOR EACH ROW
@@ -268,6 +295,7 @@ BEGIN
                         'payment_status', NEW.payment_status, 'status', NEW.status));
 END$$
 
+-- Audit penghapusan transaksi.
 CREATE TRIGGER `trg_transactions_after_delete`
 AFTER DELETE ON `transactions`
 FOR EACH ROW
@@ -284,6 +312,7 @@ END$$
 -- ----------------------------------------------------------------------------
 DROP TRIGGER IF EXISTS `trg_settings_after_update`;
 
+-- Audit perubahan pengaturan toko.
 CREATE TRIGGER `trg_settings_after_update`
 AFTER UPDATE ON `settings`
 FOR EACH ROW

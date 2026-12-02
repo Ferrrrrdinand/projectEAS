@@ -1,8 +1,17 @@
 <?php
+/**
+ * PurchaseService.php — Pembelian barang dari supplier.
+ *
+ * Dua kondisi pembelian:
+ *   - ordered  : PO dibuat, barang belum datang (stok belum bertambah).
+ *   - received : barang sudah diterima (stok bertambah & harga beli produk diperbarui).
+ */
+
 declare(strict_types=1);
 
 class PurchaseService
 {
+    /** Daftar semua dokumen pembelian + nama supplier dan petugas. */
     public static function list(): array
     {
         return Database::fetchAll(
@@ -14,6 +23,7 @@ class PurchaseService
         );
     }
 
+    /** Detail satu pembelian beserta item-itemnya. */
     public static function find(int $id): ?array
     {
         $purchase = Database::fetchOne(
@@ -27,6 +37,7 @@ class PurchaseService
         if (!$purchase) {
             return null;
         }
+
         $purchase['details'] = Database::fetchAll(
             'SELECT pd.*, p.sku, p.name AS product_name
              FROM purchase_details pd
@@ -37,6 +48,14 @@ class PurchaseService
         return $purchase;
     }
 
+    /**
+     * Buat dokumen pembelian.
+     *
+     * @param int   $supplierId Supplier yang dipilih
+     * @param array $items      [['product_id' => int, 'qty' => int, 'unit_cost' => float]]
+     * @param array $options    discount_amount, tax_amount, receive_now, payment_status, notes
+     * @return int ID pembelian
+     */
     public static function create(int $supplierId, array $items, int $userId, array $options = []): int
     {
         if ($supplierId <= 0 || empty($items)) {
@@ -46,9 +65,11 @@ class PurchaseService
         $pdo = Database::getInstance();
         $pdo->beginTransaction();
         try {
+            // Nomor PO otomatis, mis. PO-20261202-0001.
             $prefix = Helper::getSetting('purchase_prefix', 'PO');
             $poNumber = Helper::generateDocNumber($prefix, 'purchases', 'purchase_number');
 
+            // Hitung subtotal dan saring item yang tidak valid.
             $subtotal = 0.0;
             $cleanItems = [];
             foreach ($items as $item) {
@@ -58,6 +79,7 @@ class PurchaseService
                 if ($productId <= 0) {
                     continue;
                 }
+
                 $lineTotal = $qty * $unitCost;
                 $subtotal += $lineTotal;
                 $cleanItems[] = [
@@ -75,8 +97,12 @@ class PurchaseService
             $discount = max(0, (float) ($options['discount_amount'] ?? 0));
             $tax = max(0, (float) ($options['tax_amount'] ?? 0));
             $grandTotal = max(0, $subtotal - $discount + $tax);
+
+            // receive_now = true berarti barang langsung diterima saat PO dibuat.
             $receiveNow = !empty($options['receive_now']);
             $status = $receiveNow ? 'received' : 'ordered';
+
+            // Whitelist status pembayaran.
             $paymentStatus = in_array($options['payment_status'] ?? 'unpaid', ['paid', 'partial', 'unpaid'], true)
                 ? $options['payment_status']
                 : 'unpaid';
@@ -101,6 +127,7 @@ class PurchaseService
 
             foreach ($cleanItems as $ci) {
                 $recQty = $receiveNow ? $ci['qty'] : 0;
+
                 Database::insert(
                     'INSERT INTO purchase_details (purchase_id, product_id, qty, received_qty, unit_cost, subtotal)
                      VALUES (?, ?, ?, ?, ?, ?)',
@@ -108,7 +135,10 @@ class PurchaseService
                 );
 
                 if ($receiveNow) {
+                    // Harga beli terakhir dipakai sebagai cost_price produk (untuk hitung laba).
                     Database::execute('UPDATE products SET cost_price = ? WHERE id = ?', [$ci['unit_cost'], $ci['product_id']]);
+
+                    // Stok bertambah dan tercatat di kartu stok.
                     InventoryService::adjustStock(
                         $ci['product_id'],
                         'purchase',
@@ -130,11 +160,17 @@ class PurchaseService
         }
     }
 
+    /**
+     * Terima barang untuk PO yang sebelumnya berstatus "ordered".
+     * Efek: received_qty diisi, stok bertambah, harga beli produk diperbarui,
+     * status berubah menjadi "received".
+     */
     public static function receive(int $purchaseId, int $userId): void
     {
         $pdo = Database::getInstance();
         $pdo->beginTransaction();
         try {
+            // FOR UPDATE mencegah PO diterima dua kali secara bersamaan.
             $purchase = Database::fetchOne('SELECT * FROM purchases WHERE id = ? FOR UPDATE', [$purchaseId]);
             if (!$purchase) {
                 throw new RuntimeException('Data pembelian tidak ditemukan.');
@@ -150,6 +186,7 @@ class PurchaseService
             foreach ($details as $d) {
                 Database::execute('UPDATE purchase_details SET received_qty = qty WHERE id = ?', [$d['id']]);
                 Database::execute('UPDATE products SET cost_price = ? WHERE id = ?', [$d['unit_cost'], $d['product_id']]);
+
                 InventoryService::adjustStock(
                     (int) $d['product_id'],
                     'purchase',

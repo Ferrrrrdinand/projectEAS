@@ -1,8 +1,24 @@
 <?php
+/**
+ * CustomerService.php — Data pelanggan (customer).
+ *
+ * Selain data dasar, modul ini menghitung statistik pelanggan: jumlah
+ * transaksi dan total belanja. Perhitungan dilakukan dengan agregasi SQL
+ * (COUNT, SUM) + LEFT JOIN agar pelanggan tanpa transaksi tetap muncul.
+ */
+
 declare(strict_types=1);
 
 class CustomerService
 {
+    /**
+     * Daftar pelanggan + statistik belanja.
+     *
+     * LEFT JOIN dipakai supaya pelanggan yang belum pernah bertransaksi tetap
+     * tampil (dengan total 0). COALESCE(..., 0) mengubah NULL menjadi 0.
+     * CASE WHEN hanya menjumlah transaksi berstatus 'completed'.
+     * GROUP BY c.id wajib karena ada fungsi agregat (COUNT/SUM).
+     */
     public static function list(string $search = ''): array
     {
         $where = '1=1';
@@ -12,6 +28,7 @@ class CustomerService
             $where = '(c.name LIKE ? OR c.phone LIKE ? OR c.email LIKE ?)';
             $params = [$q, $q, $q];
         }
+
         return Database::fetchAll(
             "SELECT c.*,
                     COUNT(t.id) AS total_transactions,
@@ -25,12 +42,15 @@ class CustomerService
         );
     }
 
+    /** Detail satu pelanggan beserta daftar transaksinya (terbaru di atas). */
     public static function find(int $id): ?array
     {
         $customer = Database::fetchOne('SELECT * FROM customers WHERE id = ? LIMIT 1', [$id]);
         if (!$customer) {
             return null;
         }
+
+        // Data tambahan ditempel ke array pelanggan dengan key 'transactions'.
         $customer['transactions'] = Database::fetchAll(
             'SELECT t.*, u.name AS cashier_name
              FROM transactions t
@@ -42,6 +62,7 @@ class CustomerService
         return $customer;
     }
 
+    /** Simpan pelanggan (UPDATE bila $id ada, INSERT bila null). */
     public static function save(?int $id, array $data, ?int $actorId = null): int
     {
         $name = trim((string) ($data['name'] ?? ''));
@@ -61,6 +82,7 @@ class CustomerService
             Logger::audit($actorId, 'update_customer', 'customers', $id, null, ['name' => $name]);
             return $id;
         }
+
         $newId = Database::insert(
             'INSERT INTO customers (name, phone, email, address, notes) VALUES (?, ?, ?, ?, ?)',
             [$name, $phone, $email, $address, $notes]
@@ -69,6 +91,7 @@ class CustomerService
         return $newId;
     }
 
+    /** Hapus pelanggan, ditolak bila punya riwayat transaksi. */
     public static function delete(int $id, ?int $actorId = null): void
     {
         $used = Database::fetchOne('SELECT COUNT(*) AS cnt FROM transactions WHERE customer_id = ?', [$id]);

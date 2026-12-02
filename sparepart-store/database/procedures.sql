@@ -4,6 +4,16 @@
 -- Import SETELAH database/schema.sql
 -- ============================================================================
 -- Catatan: tidak memakai JSON_TABLE agar tetap jalan di MariaDB lama.
+--
+-- Penjelasan sintaks penting:
+--   DELIMITER $$  -> mengganti pemisah perintah dari ";" menjadi "$$", karena isi
+--                    procedure mengandung banyak titik koma. Dikembalikan ke ";"
+--                    di akhir file dengan DELIMITER ;
+--   CREATE PROCEDURE nama(IN parameter) -> mendefinisikan prosedur tersimpan;
+--                    IN berarti parameter masukan.
+--   DECLARE ... CONDITION / HANDLER -> penanganan error SQL di dalam prosedur.
+--   SIGNAL SQLSTATE '45000' -> melempar error kustom; ditangkap PHP sebagai
+--                    PDOException dengan kode 45000 (lihat api/index.php).
 -- ============================================================================
 
 SET NAMES utf8mb4;
@@ -99,6 +109,7 @@ END$$
 
 -- ----------------------------------------------------------------------------
 -- 2. sp_low_stock_report
+--    Daftar produk yang stoknya sudah menyentuh batas minimum (perlu restock).
 --    Daftar produk dengan stok <= minimum stok.
 -- ----------------------------------------------------------------------------
 CREATE PROCEDURE `sp_low_stock_report`(
@@ -124,6 +135,7 @@ END$$
 
 -- ----------------------------------------------------------------------------
 -- 3. sp_sales_summary
+--    Ringkasan penjualan pada rentang tanggal (jumlah nota, omzet, laba).
 --    Ringkasan penjualan, laba kotor, pembelian, pengeluaran, dan retur.
 -- ----------------------------------------------------------------------------
 CREATE PROCEDURE `sp_sales_summary`(
@@ -172,6 +184,7 @@ END$$
 
 -- ----------------------------------------------------------------------------
 -- 4. sp_top_products
+--    Produk terlaris beserta qty terjual dan omzetnya.
 --    Produk terlaris berdasarkan qty dan omzet pada rentang tanggal.
 -- ----------------------------------------------------------------------------
 CREATE PROCEDURE `sp_top_products`(
@@ -202,6 +215,7 @@ END$$
 
 -- ----------------------------------------------------------------------------
 -- 5. sp_customer_history
+--    Riwayat transaksi satu pelanggan.
 --    Riwayat transaksi seorang pelanggan.
 -- ----------------------------------------------------------------------------
 CREATE PROCEDURE `sp_customer_history`(
@@ -221,6 +235,7 @@ END$$
 
 -- ----------------------------------------------------------------------------
 -- 6. sp_monthly_sales
+--    Rekap omzet per bulan dalam satu tahun.
 --    Rekap omzet & jumlah transaksi per bulan pada satu tahun.
 -- ----------------------------------------------------------------------------
 CREATE PROCEDURE `sp_monthly_sales`(

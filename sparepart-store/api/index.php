@@ -1,7 +1,17 @@
 <?php
 /**
- * Sparepart Store Backend — REST API
- * Semua endpoint (kecuali /api/health) memerlukan API key dari .env.
+ * index.php (folder api) — Router REST API.
+ *
+ * Cara kerja singkat:
+ *   1. Terima request, pecah URL menjadi segmen, mis. /api/products/6/movements
+ *      menjadi ['products', '6', 'movements'].
+ *   2. Cek API key (kecuali endpoint /api/health yang memang publik).
+ *   3. Pilih blok `case` sesuai segmen pertama (resource), lalu lihat method
+ *      HTTP (GET/POST/PUT/DELETE) untuk menentukan aksi.
+ *   4. Semua balasan berbentuk JSON dengan pola {"ok": true, "data": ...}.
+ *
+ * Pola penamaan: index 0 = resource, index 1 = id, index 2 = sub-aksi.
+ * Semua endpoint selain /api/health memerlukan API key dari .env.
  */
 
 declare(strict_types=1);
@@ -13,6 +23,10 @@ header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
 
+/**
+ * Kirim respons JSON lalu hentikan skrip.
+ * Tipe `never` menandakan fungsi ini tidak pernah kembali ke pemanggil.
+ */
 function respond(array $data, int $status = 200): never
 {
     http_response_code($status);
@@ -20,11 +34,21 @@ function respond(array $data, int $status = 200): never
     exit;
 }
 
+/**
+ * Kirim respons gagal dengan format standar {"ok": false, "error": "..."}.
+ * $extra dipakai untuk menambahkan data lain (mis. daftar field yang kurang).
+ */
 function fail(string $message, int $status = 400, array $extra = []): never
 {
     respond(array_merge(['ok' => false, 'error' => $message], $extra), $status);
 }
 
+/**
+ * Baca body request (JSON) dan ubah menjadi array PHP.
+ *
+ * `static $data` membuat hasil parsing disimpan sekali per request,
+ * jadi body tidak perlu dibaca ulang berkali-kali.
+ */
 function input(): array
 {
     static $data = null;
@@ -44,11 +68,19 @@ function input(): array
     return $data;
 }
 
+/**
+ * Ambil satu field dari array, atau nilai default bila tidak ada.
+ * mixed = boleh tipe apa saja (string, int, array, null).
+ */
 function field(array $data, string $key, mixed $default = null): mixed
 {
     return array_key_exists($key, $data) ? $data[$key] : $default;
 }
 
+/**
+ * Pastikan field wajib terisi. Bila ada yang kosong, balas HTTP 422
+ * (Unprocessable Entity) beserta daftar field yang kurang.
+ */
 function requireFields(array $data, array $fields): void
 {
     $missing = [];
@@ -62,6 +94,11 @@ function requireFields(array $data, array $fields): void
     }
 }
 
+/**
+ * Tentukan ID pelaku aksi (untuk audit log).
+ * Prioritas: header X-User-Id, lalu field user_id di body.
+ * User diverifikasi dulu ke database agar tidak mencatat ID palsu.
+ */
 function actorId(?array $data = null): int
 {
     $id = Auth::id();
@@ -79,11 +116,20 @@ function actorId(?array $data = null): int
     return $id;
 }
 
+/**
+ * Ambil parameter angka dari query string (?limit=10), dengan default.
+ * is_scalar dipakai agar aman bila parameter dikirim berupa array.
+ */
 function intParam(string $key, int $default = 0): int
 {
     return isset($_GET[$key]) && is_scalar($_GET[$key]) ? (int) $_GET[$key] : $default;
 }
 
+/**
+ * Pecah URL menjadi segmen path.
+ * Contoh: /api/products/6/movements -> ['products', '6', 'movements'].
+ * Bagian sebelum '/api' (folder tempat aplikasi dipasang) dibuang.
+ */
 function routeSegments(): array
 {
     $uri = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
@@ -93,6 +139,11 @@ function routeSegments(): array
     return $path === '/' ? [] : array_values(array_filter(explode('/', $path), 'strlen'));
 }
 
+/**
+ * Jalankan stored procedure yang mengembalikan satu baris (CALL ...).
+ * closeCursor() wajib dipanggil agar hasil procedure tidak menyebabkan
+ * error "Cannot execute queries while other unbuffered queries are active".
+ */
 function callProcedure(string $sql, array $params): ?array
 {
     $stmt = Database::getInstance()->prepare($sql);
@@ -102,6 +153,9 @@ function callProcedure(string $sql, array $params): ?array
     return $row === false ? null : $row;
 }
 
+/**
+ * Jalankan stored procedure yang mengembalikan banyak baris (CALL ...).
+ */
 function callProcedureAll(string $sql, array $params): array
 {
     $stmt = Database::getInstance()->prepare($sql);
@@ -162,7 +216,7 @@ try {
             ]);
 
         // -------------------------------------------------------------------
-        // Products
+        // Products — daftar, detail, tambah, ubah, hapus, kartu stok, adjust stok
         // -------------------------------------------------------------------
         case 'products':
             if ($method === 'GET' && $id === null) {
@@ -233,7 +287,7 @@ try {
             break;
 
         // -------------------------------------------------------------------
-        // Categories & brands
+        // Categories & brands — data master kategori dan merek
         // -------------------------------------------------------------------
         case 'categories':
             if ($method === 'GET' && $id === null) {
@@ -288,7 +342,7 @@ try {
             break;
 
         // -------------------------------------------------------------------
-        // Suppliers
+        // Suppliers — data pemasok barang
         // -------------------------------------------------------------------
         case 'suppliers':
             if ($method === 'GET' && $id === null) {
@@ -319,7 +373,7 @@ try {
             break;
 
         // -------------------------------------------------------------------
-        // Customers
+        // Customers — data pelanggan
         // -------------------------------------------------------------------
         case 'customers':
             if ($method === 'GET' && $id === null) {
@@ -349,7 +403,8 @@ try {
             break;
 
         // -------------------------------------------------------------------
-        // Users (password tidak pernah dikembalikan)
+        // Users — $publicUser sengaja tidak memuat password_hash agar
+        // data sensitif tidak pernah dikirim lewat API.
         // -------------------------------------------------------------------
         case 'users':
             $publicUser = 'id, name, username, email, role, telegram_user_id, telegram_username, is_active, last_login_at, created_at, updated_at';
@@ -438,7 +493,7 @@ try {
             break;
 
         // -------------------------------------------------------------------
-        // Expenses
+        // Expenses — pengeluaran operasional
         // -------------------------------------------------------------------
         case 'expenses':
             if ($method === 'GET' && $id === null) {
@@ -466,7 +521,7 @@ try {
             break;
 
         // -------------------------------------------------------------------
-        // Sales & transactions
+        // Sales & transactions — POST /sales membuat transaksi, GET membaca
         // -------------------------------------------------------------------
         case 'sales':
             if ($method === 'POST') {
@@ -514,7 +569,7 @@ try {
             break;
 
         // -------------------------------------------------------------------
-        // Purchases
+        // Purchases — pembelian ke supplier & penerimaan barang
         // -------------------------------------------------------------------
         case 'purchases':
             if ($method === 'GET' && $id === null) {
@@ -547,7 +602,7 @@ try {
             break;
 
         // -------------------------------------------------------------------
-        // Returns
+        // Returns — retur penjualan dari pelanggan
         // -------------------------------------------------------------------
         case 'returns':
             if ($method === 'GET' && $id === null) {
@@ -561,7 +616,7 @@ try {
             break;
 
         // -------------------------------------------------------------------
-        // Stock opname
+        // Stock opname — pemeriksaan stok fisik gudang
         // -------------------------------------------------------------------
         case 'stock-opnames':
             if ($method === 'GET' && $id === null) {
@@ -585,7 +640,7 @@ try {
             break;
 
         // -------------------------------------------------------------------
-        // Stock movements (read only)
+        // Stock movements — kartu stok (hanya baca, datanya ditulis service)
         // -------------------------------------------------------------------
         case 'stock-movements':
             if ($method === 'GET') {
@@ -597,7 +652,7 @@ try {
             break;
 
         // -------------------------------------------------------------------
-        // Settings
+        // Settings — pengaturan toko (bisa diambil/diubah per key)
         // -------------------------------------------------------------------
         case 'settings':
             if ($method === 'GET' && isset($segments[1]) && $segments[1] !== '') {
@@ -631,7 +686,8 @@ try {
             break;
 
         // -------------------------------------------------------------------
-        // Reports (memakai stored procedure)
+        // Reports — sebagian perhitungan memakai stored procedure MySQL
+        // (sp_top_products, sp_low_stock_report, sp_monthly_sales, sp_customer_history).
         // -------------------------------------------------------------------
         case 'reports':
             $report = (string) ($segments[1] ?? '');
@@ -676,7 +732,7 @@ try {
             break;
 
         // -------------------------------------------------------------------
-        // Audit logs (read only, hasil trigger & aplikasi)
+        // Audit logs — jejak perubahan (ditulis oleh trigger & aplikasi)
         // -------------------------------------------------------------------
         case 'audit-logs':
             if ($method === 'GET') {
@@ -694,9 +750,12 @@ try {
 } catch (InvalidArgumentException $e) {
     fail($e->getMessage(), 422);
 } catch (PDOException $e) {
+    // PDOException = error dari database. Kode yang sering muncul:
+    //   45000 = SIGNAL dari stored procedure (validasi bisnis, mis. stok kurang)
+    //   23000 = pelanggaran integrity constraint (duplikat / masih dipakai)
     Logger::error('API PDO error: ' . $e->getMessage(), ['path' => $_SERVER['REQUEST_URI'] ?? '']);
     if ($e->getCode() === '45000') {
-        // SIGNAL dari stored procedure (validasi bisnis)
+        // Pesan SIGNAL dibersihkan dari awalan SQLSTATE agar enak dibaca client.
         fail(preg_replace('/^SQLSTATE\[45000\]:[^:]*:\s*\d+\s*/', '', $e->getMessage()) ?: $e->getMessage(), 400);
     }
     $status = $e->getCode() === '23000' ? 409 : 500;
