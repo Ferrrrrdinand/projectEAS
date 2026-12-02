@@ -40,10 +40,23 @@ class BotHandler
             [$tgUserId]
         );
 
-        if (!$user || (int) $user['is_active'] !== 1) {
+        // Bot terbuka untuk umum: pengguna baru otomatis dibuatkan akun.
+        if (!$user) {
+            $user = $this->registerPublicUser($tgUserId, $from);
+            if (!$user) {
+                $this->api->sendMessage($chatId, "⛔ Gagal membuat akun otomatis. Coba kirim /start lagi sebentar lagi.");
+                return;
+            }
             $this->api->sendMessage(
                 $chatId,
-                "⛔ *Akses Ditolak*\nAkun Telegram Anda (`{$tgUserId}`) belum terdaftar atau tidak aktif.\nHubungi Owner/Admin untuk mengaitkan Telegram User ID Anda di menu *Manajemen Pengguna*."
+                "👋 *Selamat datang, {$user['name']}!*\nAkun Anda otomatis dibuat dengan role `{$user['role']}`."
+            );
+        }
+
+        if ((int) $user['is_active'] !== 1) {
+            $this->api->sendMessage(
+                $chatId,
+                "⛔ *Akun Dinonaktifkan*\nAkun Telegram Anda (`{$tgUserId}`) sedang tidak aktif. Hubungi Owner untuk mengaktifkan kembali."
             );
             return;
         }
@@ -326,6 +339,41 @@ class BotHandler
         }
     }
 
+    /**
+     * Buat akun otomatis untuk pengguna Telegram yang belum terdaftar (akses publik).
+     */
+    private function registerPublicUser(int $tgUserId, array $from): ?array
+    {
+        $name = trim((string) (($from['first_name'] ?? '') . ' ' . ($from['last_name'] ?? '')));
+        $name = $name !== '' ? mb_substr($name, 0, 120) : 'User ' . $tgUserId;
+        $username = 'tg_' . $tgUserId;
+
+        try {
+            $newId = Database::insert(
+                'INSERT INTO users (name, username, password_hash, role, telegram_user_id, telegram_username, is_active)
+                 VALUES (?, ?, ?, "admin", ?, ?, 1)',
+                [
+                    $name,
+                    $username,
+                    password_hash(bin2hex(random_bytes(16)), PASSWORD_DEFAULT),
+                    $tgUserId,
+                    isset($from['username']) ? (string) $from['username'] : null,
+                ]
+            );
+            Logger::audit($newId, 'public_signup', 'users', $newId, null, ['telegram_user_id' => $tgUserId]);
+
+            return ['id' => $newId, 'name' => $name, 'username' => $username, 'role' => 'admin', 'is_active' => 1];
+        } catch (Throwable $e) {
+            Logger::error('Gagal auto-register pengguna publik: ' . $e->getMessage());
+        }
+
+        // Bisa jadi user baru saja dibuat oleh request lain yang bersamaan.
+        return Database::fetchOne(
+            'SELECT id, name, username, role, is_active FROM users WHERE telegram_user_id = ? LIMIT 1',
+            [$tgUserId]
+        );
+    }
+
     private function handleRegistration(int|string $chatId, int $tgUserId, array $from, string $givenCode): void
     {
         $cfg = require ROOT_PATH . '/config/telegram.php';
@@ -337,6 +385,20 @@ class BotHandler
         }
         if ($givenCode === '' || !hash_equals($expectedCode, $givenCode)) {
             $this->api->sendMessage($chatId, "⛔ Kode pendaftaran salah.\nFormat: `/daftar <kode>`");
+            return;
+        }
+
+        // Kode benar: naikkan akun pengirim menjadi Owner (termasuk akun publik yang dibuat otomatis).
+        $existing = Database::fetchOne('SELECT id, role FROM users WHERE telegram_user_id = ? LIMIT 1', [$tgUserId]);
+        if ($existing) {
+            if ($existing['role'] === 'owner') {
+                $this->api->sendMessage($chatId, "ℹ️ Akun Anda sudah Owner. Ketik /menu untuk mulai.");
+                return;
+            }
+            Database::execute('UPDATE users SET role = "owner", is_active = 1 WHERE id = ?', [(int) $existing['id']]);
+            Logger::audit((int) $existing['id'], 'upgrade_owner', 'users', (int) $existing['id']);
+            $this->api->sendMessage($chatId, "✅ *Akun dinaikkan menjadi Owner* (ID: `{$existing['id']}`).");
+            $this->sendMainMenu($chatId, ['name' => (string) ($from['first_name'] ?? 'Owner'), 'role' => 'owner']);
             return;
         }
 

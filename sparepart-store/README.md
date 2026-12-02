@@ -628,10 +628,28 @@ Melihat audit lewat API: `GET /api/audit-logs?limit=50`.
 
 Bot: **@PROJECT_EAS_BOT** — webhook: `https://ngalamfixpro.site/bot/webhook.php`.
 
+### Akses publik (bot terbuka untuk umum)
+
+Bot bisa dipakai siapa saja. Saat pengguna Telegram yang belum terdaftar mengirim pesan
+pertama (`/start`), bot otomatis membuatkan akun:
+
+- `name` = nama profil Telegram, `username` = `tg_<telegram_user_id>`.
+- `role` = **admin** (sesuai pilihan pemilik toko: semua fitur terbuka).
+- `is_active` = 1, password acak (login web/API tidak mungkin tanpa reset).
+
+Konsekuensinya: **siapa pun yang tahu nama bot bisa menambah, mengubah, dan menghapus data**.
+Untuk menutup akses seseorang, set `is_active = 0` pada user tersebut lewat
+`PUT /api/users/{id}` — bot akan menolak dengan pesan *Akun Dinonaktifkan*.
+Ingin mengembalikan ke mode tertutup? Ubah role default di
+`BotHandler::registerPublicUser()` dan syarat role di tiap perintah.
+
+Kode `TELEGRAM_REGISTER_CODE` + `/daftar <kode>` tetap bisa dipakai untuk menaikkan akun
+(termasuk akun publik) menjadi **owner**.
+
 | Perintah | Fungsi |
 |---|---|
 | `/start` atau `/menu` | Menu utama + tombol cepat: Transaksi, Cari Produk, Tambah Produk, Edit Produk, Hapus Produk, Stok, Laporan, Batal. |
-| `/daftar <kode>` | Mendaftarkan owner pertama memakai `TELEGRAM_REGISTER_CODE`. |
+| `/daftar <kode>` | Menaikkan akun pengirim menjadi **owner** memakai `TELEGRAM_REGISTER_CODE` (juga untuk akun publik yang dibuat otomatis). |
 | `/produk` | Tampilkan **semua** produk (dipecah otomatis bila panjang) dengan nomor ID, SKU, harga, stok. |
 | `/produk <id/nama/SKU>` | Cari produk; angka dianggap nomor ID, mis. `/produk 6`. Berlaku juga saat mencari barang di `/jual`. |
 | `/tambahproduk` | Wizard tambah produk: nama → SKU (atau `-` otomatis) → kategori → merek → harga beli → harga jual → stok → stok minimum → konfirmasi. |
@@ -651,7 +669,7 @@ Keamanan webhook:
   Tanpa `callback_query`, Telegram tidak mengirim klik tombol inline (kategori/merek/edit/hapus) sehingga tombol terlihat mati.
 - Header `X-Telegram-Bot-Api-Secret-Token` harus sama dengan `TELEGRAM_WEBHOOK_SECRET` (jika diisi); jika tidak cocok, HTTP 403.
 - `update_id` disimpan di `bot_logs`; update duplikat diabaikan (`Duplicate ignored`).
-- Hanya user dengan `telegram_user_id` terdaftar & `is_active=1` yang dilayani.
+- Pengguna Telegram baru otomatis dibuatkan akun role `admin` (lihat *Akses publik*); user dengan `is_active=0` ditolak.
 - Semua request tercatat di `bot_logs`.
 
 ---
