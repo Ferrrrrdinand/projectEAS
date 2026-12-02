@@ -61,6 +61,10 @@ class PurchaseService
         if ($supplierId <= 0 || empty($items)) {
             throw new InvalidArgumentException('Supplier dan minimal 1 item pembelian wajib diisi.');
         }
+        // Cek supplier lebih awal agar client mendapat pesan 422, bukan error FK 409.
+        if (!Database::fetchOne('SELECT id FROM suppliers WHERE id = ? LIMIT 1', [$supplierId])) {
+            throw new InvalidArgumentException('Supplier tidak ditemukan.');
+        }
 
         $pdo = Database::getInstance();
         $pdo->beginTransaction();

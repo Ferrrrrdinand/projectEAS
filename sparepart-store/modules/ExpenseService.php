@@ -46,7 +46,12 @@ class ExpenseService
         $description = trim((string) ($data['description'] ?? ''));
         $amount = max(0.0, (float) ($data['amount'] ?? 0));
         $expenseDate = trim((string) ($data['expense_date'] ?? '')) ?: date('Y-m-d H:i:s');
-        $method = $data['payment_method'] ?? 'cash';
+
+        // Metode pembayaran harus salah satu nilai ENUM di tabel expenses.
+        $method = (string) ($data['payment_method'] ?? 'cash');
+        if (!in_array($method, ['cash', 'bank_transfer', 'qris', 'debit_credit'], true)) {
+            throw new InvalidArgumentException('Metode pembayaran pengeluaran tidak valid.');
+        }
 
         if ($category === '' || $description === '' || $amount <= 0) {
             throw new InvalidArgumentException('Kategori, deskripsi, dan nominal pengeluaran wajib diisi.');

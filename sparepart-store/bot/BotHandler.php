@@ -380,9 +380,6 @@ class BotHandler
     }
 
     /**
-     * Buat akun otomatis untuk pengguna Telegram yang belum terdaftar (akses publik).
-     */
-    /**
      * Buat akun otomatis untuk pengguna Telegram baru (karena bot terbuka untuk umum).
      * Role default: admin. Return array user, atau null bila gagal.
      */
@@ -765,6 +762,16 @@ class BotHandler
                 }
                 $this->setSession($tgUserId, $userId, 'addprod_confirm', [], $temp);
                 $this->sendAddProductSummary($chatId, $temp);
+                return;
+
+            case 'addprod_category':
+            case 'addprod_brand':
+                // Pengguna mengetik teks, bukan memencet tombol pilihan.
+                // Jangan reset sesi: cukup ingatkan agar memakai tombol yang sudah dikirim.
+                $this->api->sendMessage(
+                    $chatId,
+                    "⚠️ Untuk langkah ini silakan *pencet tombol* pilihan di atas.\nKetik /batal bila ingin membatalkan."
+                );
                 return;
 
             case 'addprod_confirm':
@@ -1260,6 +1267,14 @@ class BotHandler
         }
 
         if (str_starts_with($data, 'dp_deactivate:')) {
+            // Pengecekan role juga dilakukan di sini agar tombol lama tidak bisa
+            // dipakai oleh akun yang haknya sudah diturunkan/dinonaktifkan.
+            $actor = Database::fetchOne('SELECT role FROM users WHERE id = ? LIMIT 1', [$userId]);
+            if (!$actor || !in_array($actor['role'], ['owner', 'admin'], true)) {
+                $this->api->sendMessage($chatId, "⛔ Hanya Owner/Admin yang dapat menonaktifkan produk.");
+                return;
+            }
+
             $productId = (int) substr($data, 14);
             $product = ProductService::find($productId);
             if (!$product) {

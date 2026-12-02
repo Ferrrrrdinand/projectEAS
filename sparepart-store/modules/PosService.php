@@ -113,7 +113,9 @@ class PosService
             foreach ($items as $item) {
                 $productId = (int) ($item['product_id'] ?? 0);
                 $qty = (int) ($item['qty'] ?? 0);
-                $itemDiscount = max(0.0, (float) ($item['discount'] ?? 0));
+                // `discount_amount` diterima sebagai alias `discount` agar sesuai
+                // dengan contoh body di README.
+                $itemDiscount = max(0.0, (float) ($item['discount'] ?? $item['discount_amount'] ?? 0));
 
                 if ($productId <= 0 || $qty <= 0) {
                     throw new InvalidArgumentException('Produk dan jumlah harus valid.');

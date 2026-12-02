@@ -89,7 +89,19 @@ class TelegramApi
             $payload['reply_markup'] = $replyMarkup;
         }
 
-        return $this->request('sendMessage', $payload);
+        $result = $this->request('sendMessage', $payload);
+
+        // Jaring pengaman: nama pengguna/produk bisa mengandung karakter Markdown
+        // (mis. underscore pada username Telegram) yang membuat Telegram menolak
+        // pesan dengan error "can't parse entities". Bila itu terjadi, pesan
+        // dikirim ulang sebagai teks biasa agar pengguna tetap menerima balasan.
+        if (($result['ok'] ?? true) === false
+            && str_contains((string) ($result['description'] ?? ''), 'parse entities')) {
+            unset($payload['parse_mode']);
+            $result = $this->request('sendMessage', $payload);
+        }
+
+        return $result;
     }
 
     /**

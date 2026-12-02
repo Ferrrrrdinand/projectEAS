@@ -134,6 +134,19 @@ class ProductService
             throw new InvalidArgumentException('SKU, nama produk, kategori, dan brand wajib diisi.');
         }
 
+        // Validasi relasi & keunikan lebih awal, supaya client menerima pesan
+        // yang jelas (422) alih-alih error foreign key/duplicate (409/500).
+        if (!Database::fetchOne('SELECT id FROM categories WHERE id = ?', [$categoryId])) {
+            throw new InvalidArgumentException('Kategori tidak ditemukan.');
+        }
+        if (!Database::fetchOne('SELECT id FROM brands WHERE id = ?', [$brandId])) {
+            throw new InvalidArgumentException('Brand tidak ditemukan.');
+        }
+        $skuOwner = Database::fetchOne('SELECT id FROM products WHERE sku = ? LIMIT 1', [$sku]);
+        if ($skuOwner && (int) $skuOwner['id'] !== (int) $id) {
+            throw new InvalidArgumentException('SKU sudah dipakai produk lain.');
+        }
+
         // Gambar: pertahankan gambar lama bila tidak ada upload baru.
         $imagePath = $data['existing_image'] ?? null;
         if ($imageFile && !empty($imageFile['tmp_name'])) {
@@ -196,6 +209,10 @@ class ProductService
      */
     public static function delete(int $id, ?int $actorId = null): void
     {
+        if (!Database::fetchOne('SELECT id FROM products WHERE id = ? LIMIT 1', [$id])) {
+            throw new RuntimeException('Produk tidak ditemukan.');
+        }
+
         $usedSales = Database::fetchOne('SELECT COUNT(*) AS cnt FROM transaction_details WHERE product_id = ?', [$id]);
         $usedPurch = Database::fetchOne('SELECT COUNT(*) AS cnt FROM purchase_details WHERE product_id = ?', [$id]);
         $usedOpname = Database::fetchOne('SELECT COUNT(*) AS cnt FROM stock_opname_details WHERE product_id = ?', [$id]);

@@ -269,6 +269,9 @@ try {
                 respond(['ok' => true, 'message' => 'Produk diperbarui.', 'data' => ProductService::find($id)]);
             }
             if ($method === 'DELETE' && $id !== null) {
+                if (!ProductService::find($id)) {
+                    fail('Produk tidak ditemukan.', 404);
+                }
                 ProductService::delete($id, Auth::id());
                 respond(['ok' => true, 'message' => 'Produk dihapus.']);
             }
@@ -524,6 +527,16 @@ try {
         // Sales & transactions — POST /sales membuat transaksi, GET membaca
         // -------------------------------------------------------------------
         case 'sales':
+            // GET /sales disamakan dengan GET /transactions supaya resource yang
+            // diiklankan di root API benar-benar bisa dibaca.
+            if ($method === 'GET' && $id === null) {
+                respond(['ok' => true, 'data' => PosService::list([
+                    'date_from' => (string) ($_GET['date_from'] ?? ''),
+                    'date_to' => (string) ($_GET['date_to'] ?? ''),
+                    'channel' => (string) ($_GET['channel'] ?? ''),
+                    'search' => (string) ($_GET['search'] ?? ''),
+                ])]);
+            }
             if ($method === 'POST') {
                 $b = input();
                 $userId = actorId($b);

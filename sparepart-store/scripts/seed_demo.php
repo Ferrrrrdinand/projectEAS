@@ -210,6 +210,16 @@ foreach ($productData as $p) {
 // 4. Transaksi penjualan contoh — hanya dibuat sekali (bila belum ada transaksi),
 //    supaya stok dan laporan tidak bertambah setiap script dijalankan.
 // ---------------------------------------------------------------------------
+// Baca setting pajak agar nominal pembayaran contoh sama dengan grand total
+// yang dihitung server (bila tax_enabled = 1).
+$settingRows = check(api('GET', '/settings'), 'daftar setting');
+$settings = [];
+foreach ($settingRows as $st) {
+    $settings[$st['setting_key']] = (string) ($st['setting_value'] ?? '');
+}
+$taxEnabled = ($settings['tax_enabled'] ?? '0') === '1';
+$taxRate = (float) ($settings['tax_rate'] ?? 11);
+
 $transactions = check(api('GET', '/transactions'), 'daftar transaksi');
 if ($transactions !== []) {
     echo "\n- Transaksi sudah ada (" . count($transactions) . "), contoh penjualan dilewati.\n";
@@ -244,6 +254,11 @@ if ($transactions !== []) {
             }
             $items[] = ['product_id' => (int) $product['id'], 'qty' => $item['qty']];
             $total += (float) $product['sell_price'] * $item['qty'];
+        }
+
+        // Pajak mengikuti setting server (dibulatkan ke atas agar tidak kurang bayar).
+        if ($taxEnabled) {
+            $total += round($total * ($taxRate / 100), 2);
         }
 
         $payload = [

@@ -223,7 +223,7 @@ Kirim ke bot `@PROJECT_EAS_BOT`:
 /daftar <TELEGRAM_REGISTER_CODE>
 ```
 
-Hanya berfungsi jika tabel `users` masih kosong. Setelah itu buka `/menu` dan coba `/stok`.
+Berfungsi kapan saja: akun pengirim (termasuk akun publik yang dibuat otomatis) langsung dinaikkan menjadi **owner**. Setelah itu buka `/menu` dan coba `/stok`.
 
 ### 7. Verifikasi
 
@@ -388,6 +388,7 @@ Pelanggan mendukung `?search=`. Supplier mendukung `?only_active=1`.
 | Method | Path | Keterangan |
 |---|---|---|
 | POST | `/sales` | Buat transaksi baru (channel otomatis `api`). |
+| GET | `/sales` | Daftar transaksi (sama dengan `/transactions`). |
 | GET | `/transactions` | Filter `date_from`, `date_to`, `channel`, `search`. |
 | GET | `/transactions/{id}` | Detail transaksi + item + pembayaran. |
 | GET | `/transactions/{id}/receipt` | Struk teks siap kirim. |
@@ -399,7 +400,7 @@ Body penjualan:
 {
   "items": [
     { "product_id": 1, "qty": 2 },
-    { "product_id": 2, "qty": 1, "price": 400000, "discount_amount": 10000 }
+    { "product_id": 2, "qty": 1, "discount_amount": 10000 }
   ],
   "payments": [
     { "method": "cash", "amount": 1100000 }
@@ -709,7 +710,7 @@ Pengujian otomatis/manual pada lingkungan lokal:
 - Audit trigger tercatat untuk products, users, customers, suppliers, expenses,
   transactions, settings.
 - Webhook secret salah → **403**; secret benar → **200**; `update_id` duplikat →
-  `Duplicate ignored`; user tak terdaftar ditolak dengan pesan berisi Telegram ID.
+  `Duplicate ignored`; user Telegram baru otomatis dibuatkan akun role `admin`.
 - `/daftar` dengan kode salah tidak membuat user; kode benar membuat owner pertama.
 
 Catatan: pengujian dilakukan tanpa memanggil API Telegram sungguhan (token kosong pada

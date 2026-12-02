@@ -38,14 +38,22 @@ class ReturnService
         $transactionId = (int) ($data['transaction_id'] ?? 0);
         $detailId = (int) ($data['transaction_detail_id'] ?? 0);
         $qtyReturned = (int) ($data['qty_returned'] ?? 0);
-        $condition = $data['item_condition'] ?? 'good';
         $restock = !empty($data['restock']) ? 1 : 0; // boolean -> 0/1
         $refundAmount = max(0.0, (float) ($data['refund_amount'] ?? 0));
-        $refundMethod = $data['refund_method'] ?? 'cash';
         $reason = trim((string) ($data['reason'] ?? ''));
 
         if ($transactionId <= 0 || $detailId <= 0 || $qtyReturned <= 0 || $reason === '') {
             throw new InvalidArgumentException('Data retur dan alasan wajib diisi lengkap.');
+        }
+
+        // Whitelist nilai ENUM agar input salah tidak berujung error database 500.
+        $condition = (string) ($data['item_condition'] ?? 'good');
+        if (!in_array($condition, ['good', 'damaged', 'defective'], true)) {
+            throw new InvalidArgumentException('Kondisi barang retur tidak valid.');
+        }
+        $refundMethod = (string) ($data['refund_method'] ?? 'cash');
+        if (!in_array($refundMethod, ['cash', 'bank_transfer', 'qris', 'store_credit'], true)) {
+            throw new InvalidArgumentException('Metode refund tidak valid.');
         }
 
         $pdo = Database::getInstance();
