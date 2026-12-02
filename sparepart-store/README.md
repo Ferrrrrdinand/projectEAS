@@ -630,18 +630,19 @@ Bot: **@PROJECT_EAS_BOT** — webhook: `https://ngalamfixpro.site/bot/webhook.ph
 
 | Perintah | Fungsi |
 |---|---|
-| `/start` atau `/menu` | Menu utama + tombol cepat: Transaksi, Cari Produk, Tambah Produk, Edit Produk, Stok, Laporan, Batal. |
+| `/start` atau `/menu` | Menu utama + tombol cepat: Transaksi, Cari Produk, Tambah Produk, Edit Produk, Hapus Produk, Stok, Laporan, Batal. |
 | `/daftar <kode>` | Mendaftarkan owner pertama memakai `TELEGRAM_REGISTER_CODE`. |
 | `/produk` | Tampilkan **semua** produk (dipecah otomatis bila panjang) dengan nomor ID, SKU, harga, stok. |
 | `/produk <id/nama/SKU>` | Cari produk; angka dianggap nomor ID, mis. `/produk 6`. Berlaku juga saat mencari barang di `/jual`. |
 | `/tambahproduk` | Wizard tambah produk: nama → SKU (atau `-` otomatis) → kategori → merek → harga beli → harga jual → stok → stok minimum → konfirmasi. |
 | `/editproduk` | Cari produk (ID/nama/SKU) lalu ubah nama, harga beli, harga jual, stok, atau stok minimum. |
+| `/hapusproduk` | Cari produk (ID/nama/SKU) → konfirmasi → hapus permanen. Produk yang sudah punya riwayat transaksi/pembelian ditolak dan ditawari opsi *Nonaktifkan* (status `inactive`, hilang dari daftar & pencarian). |
 | `/jual` | Mulai transaksi; bot memandu item, qty, pembayaran, lalu menyimpan. |
 | `/stok` | Menampilkan **semua** produk beserta stok; yang ≤ minimum ditandai ⚠️ dan tampil paling atas. |
 | `/laporan` | Ringkasan penjualan hari ini. |
 | `/batal` | Membatalkan percakapan yang sedang berjalan. |
 
-Hak akses: `/tambahproduk`, `/editproduk`, dan `/laporan` hanya untuk role `owner`/`admin`;
+Hak akses: `/tambahproduk`, `/editproduk`, `/hapusproduk`, dan `/laporan` hanya untuk role `owner`/`admin`;
 `/jual` untuk `owner`/`admin`/`kasir`.
 
 Keamanan webhook:

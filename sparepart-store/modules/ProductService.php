@@ -144,12 +144,28 @@ class ProductService
 
     public static function delete(int $id, ?int $actorId = null): void
     {
+        // Riwayat transaksi/pembelian/retur/penjualan harus tetap utuh: produk tidak boleh dihapus.
         $usedSales = Database::fetchOne('SELECT COUNT(*) AS cnt FROM transaction_details WHERE product_id = ?', [$id]);
         $usedPurch = Database::fetchOne('SELECT COUNT(*) AS cnt FROM purchase_details WHERE product_id = ?', [$id]);
-        if (($usedSales['cnt'] ?? 0) > 0 || ($usedPurch['cnt'] ?? 0) > 0) {
+        $usedOpname = Database::fetchOne('SELECT COUNT(*) AS cnt FROM stock_opname_details WHERE product_id = ?', [$id]);
+        $usedReturns = Database::fetchOne('SELECT COUNT(*) AS cnt FROM transaction_returns WHERE product_id = ?', [$id]);
+        if (($usedSales['cnt'] ?? 0) > 0 || ($usedPurch['cnt'] ?? 0) > 0
+            || ($usedOpname['cnt'] ?? 0) > 0 || ($usedReturns['cnt'] ?? 0) > 0) {
             throw new RuntimeException('Produk sudah memiliki histori transaksi/pembelian. Ubah status menjadi Nonaktif sebagai gantinya.');
         }
-        Database::execute('DELETE FROM products WHERE id = ?', [$id]);
+
+        $pdo = Database::getInstance();
+        $pdo->beginTransaction();
+        try {
+            // Kartu stok hanya catatan pergerakan, ikut dihapus bersama produknya.
+            Database::execute('DELETE FROM stock_movements WHERE product_id = ?', [$id]);
+            Database::execute('DELETE FROM products WHERE id = ?', [$id]);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            $pdo->rollBack();
+            throw $e;
+        }
+
         Logger::audit($actorId, 'delete_product', 'products', $id);
     }
 }

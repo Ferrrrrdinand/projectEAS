@@ -58,6 +58,8 @@ class BotHandler
             '🔍 Cari Produk'    => '/produk',
             '➕ Tambah Produk'  => '/tambahproduk',
             '✏️ Edit Produk'    => '/editproduk',
+            '🗑 Hapus Produk'   => '/hapusproduk',
+            '🗑️ Hapus Produk'  => '/hapusproduk',
             '📦 Stok Semua'     => '/stok',
             '📦 Cek Stok'       => '/stok',
             '📊 Laporan'        => '/laporan',
@@ -138,6 +140,21 @@ class BotHandler
             return;
         }
 
+        if (str_starts_with($text, '/hapusproduk')) {
+            if (!in_array($role, ['owner', 'admin'], true)) {
+                $this->api->sendMessage($chatId, "⛔ Hanya Owner/Admin yang dapat menghapus produk.");
+                return;
+            }
+            $kw = trim(substr($text, 12));
+            $this->setSession($tgUserId, $userId, 'delprod_search', [], []);
+            if ($kw !== '') {
+                $this->showDeleteProductChoices($chatId, $kw);
+            } else {
+                $this->api->sendMessage($chatId, "🗑 *Hapus Produk*\n\nKetik *nomor ID, nama, atau SKU* produk yang ingin dihapus (contoh: `6`):\n\n_Perhatian: produk yang sudah punya riwayat transaksi tidak bisa dihapus, hanya bisa dinonaktifkan._");
+            }
+            return;
+        }
+
         // Callback Inline Keyboard untuk alur POS
         if ($isCallback) {
             $this->handleCallback($chatId, $tgUserId, $userId, $text, $session);
@@ -152,6 +169,14 @@ class BotHandler
         }
         if (str_starts_with($step, 'editprod_')) {
             $this->handleEditProductStep($chatId, $tgUserId, $userId, $text, $session);
+            return;
+        }
+        if ($step === 'delprod_search') {
+            if (trim($text) === '') {
+                $this->api->sendMessage($chatId, "⚠️ Ketik nomor ID, nama, atau SKU produk.");
+                return;
+            }
+            $this->showDeleteProductChoices($chatId, $text);
             return;
         }
         if ($step === 'quick_search_product') {
@@ -200,7 +225,7 @@ class BotHandler
     {
         $cart = json_decode($session['cart_json'] ?? '[]', true) ?: [];
 
-        if (str_starts_with($data, 'ap_') || str_starts_with($data, 'ep_')) {
+        if (str_starts_with($data, 'ap_') || str_starts_with($data, 'ep_') || str_starts_with($data, 'dp_')) {
             $this->handleProductAdminCallback($chatId, $tgUserId, $userId, $data, $session);
             return;
         }
@@ -350,14 +375,14 @@ class BotHandler
     private function sendMainMenu(int|string $chatId, array $user): void
     {
         $storeName = Helper::getSetting('store_name', 'Sparepart Store');
-        $text = "🖥️ *{$storeName} — Bot Kasir*\nHalo, *{$user['name']}* (Role: `{$user['role']}`)\n\nPilih menu di bawah atau gunakan perintah:\n• /jual — Transaksi POS baru\n• /produk — Daftar & cari produk\n• /tambahproduk — Tambah produk baru\n• /editproduk — Ubah harga/stok/nama produk\n• /stok — Stok semua produk\n• /laporan — Ringkasan harian\n• /batal — Batalkan proses";
+        $text = "🖥️ *{$storeName} — Bot Kasir*\nHalo, *{$user['name']}* (Role: `{$user['role']}`)\n\nPilih menu di bawah atau gunakan perintah:\n• /jual — Transaksi POS baru\n• /produk — Daftar & cari produk\n• /tambahproduk — Tambah produk baru\n• /editproduk — Ubah harga/stok/nama produk\n• /hapusproduk — Hapus produk dari database\n• /stok — Stok semua produk\n• /laporan — Ringkasan harian\n• /batal — Batalkan proses";
 
         $this->api->sendMessage($chatId, $text, [
             'keyboard'          => [
                 [['text' => '🛒 Transaksi Baru'], ['text' => '🔍 Cari Produk']],
                 [['text' => '➕ Tambah Produk'], ['text' => '✏️ Edit Produk']],
                 [['text' => '📦 Stok Semua'], ['text' => '📊 Laporan']],
-                [['text' => '❌ Batal']],
+                [['text' => '🗑 Hapus Produk'], ['text' => '❌ Batal']],
             ],
             'resize_keyboard'   => true,
             'one_time_keyboard' => false,
@@ -737,6 +762,55 @@ class BotHandler
         ]);
     }
 
+    // -------------------------------------------------------------------
+    // Hapus produk
+    // -------------------------------------------------------------------
+
+    private function showDeleteProductChoices(int|string $chatId, string $keyword): void
+    {
+        $rows = ProductService::searchForPos($keyword, 8);
+        if (empty($rows)) {
+            $this->api->sendMessage($chatId, "🔍 Produk `{$keyword}` tidak ditemukan. Coba nama/ID/SKU lain atau lihat /produk.");
+            return;
+        }
+
+        $buttons = [];
+        foreach ($rows as $r) {
+            $buttons[] = [[
+                'text'          => '#' . (int) $r['id'] . ' ' . (string) $r['name'],
+                'callback_data' => 'dp_pick:' . (int) $r['id'],
+            ]];
+        }
+        $buttons[] = [['text' => '❌ Batal', 'callback_data' => 'dp_cancel']];
+
+        $this->api->sendMessage($chatId, "Pilih produk yang ingin *dihapus*:", ['inline_keyboard' => $buttons]);
+    }
+
+    private function confirmDeleteProduct(int|string $chatId, int $productId): void
+    {
+        $p = ProductService::find($productId);
+        if (!$p) {
+            $this->api->sendMessage($chatId, "❌ Produk tidak ditemukan.");
+            return;
+        }
+
+        $text = "🗑 *Konfirmasi Hapus Produk*\n\n"
+            . "#{$p['id']} *{$p['name']}*\n"
+            . "SKU: `{$p['sku']}`\n"
+            . "Harga jual: " . Helper::formatRupiah((float) $p['sell_price']) . "\n"
+            . "Stok: *{$p['stock']} {$p['unit']}*\n\n"
+            . "Penghapusan *permanen*. Yakin?";
+
+        $this->api->sendMessage($chatId, $text, [
+            'inline_keyboard' => [
+                [
+                    ['text' => '🗑 Ya, Hapus', 'callback_data' => 'dp_confirm:' . $productId],
+                    ['text' => '❌ Batal', 'callback_data' => 'dp_cancel'],
+                ],
+            ],
+        ]);
+    }
+
     private function handleEditProductStep(int|string $chatId, int $tgUserId, int $userId, string $text, array $session): void
     {
         $step = (string) ($session['current_step'] ?? 'idle');
@@ -847,7 +921,7 @@ class BotHandler
         $step = (string) ($session['current_step'] ?? 'idle');
         $temp = json_decode((string) ($session['temp_data_json'] ?? '{}'), true) ?: [];
 
-        if ($data === 'ap_cancel' || $data === 'ep_cancel') {
+        if ($data === 'ap_cancel' || $data === 'ep_cancel' || $data === 'dp_cancel') {
             $this->resetSession($tgUserId, $userId);
             $this->api->sendMessage($chatId, "❌ Dibatalkan.");
             return;
@@ -976,6 +1050,84 @@ class BotHandler
                 'min'   => "Ketik *stok minimum baru*. Contoh: `5`",
             ];
             $this->api->sendMessage($chatId, $prompts[$field] . "\n\n/batal untuk membatalkan.");
+            return;
+        }
+
+        // --- hapus produk ---
+        if (str_starts_with($data, 'dp_pick:')) {
+            $this->confirmDeleteProduct($chatId, (int) substr($data, 8));
+            return;
+        }
+
+        if (str_starts_with($data, 'dp_confirm:')) {
+            $actor = Database::fetchOne('SELECT role FROM users WHERE id = ? LIMIT 1', [$userId]);
+            if (!$actor || !in_array($actor['role'], ['owner', 'admin'], true)) {
+                $this->api->sendMessage($chatId, "⛔ Hanya Owner/Admin yang dapat menghapus produk.");
+                return;
+            }
+
+            $productId = (int) substr($data, 11);
+            $product = ProductService::find($productId);
+            if (!$product) {
+                $this->resetSession($tgUserId, $userId);
+                $this->api->sendMessage($chatId, "ℹ️ Produk sudah tidak ada di database.");
+                return;
+            }
+
+            try {
+                ProductService::delete($productId, $userId);
+                $this->resetSession($tgUserId, $userId);
+                $this->api->sendMessage(
+                    $chatId,
+                    "✅ *Produk dihapus*\n\n#{$product['id']} *{$product['name']}* (`{$product['sku']}`) sudah dihapus dari database.\n\nKetik /hapusproduk untuk menghapus produk lain atau /produk untuk melihat daftar."
+                );
+            } catch (Throwable $e) {
+                $this->api->sendMessage(
+                    $chatId,
+                    "⚠️ *Tidak bisa dihapus*\n\n" . $e->getMessage() . "\n\nNonaktifkan produk ini saja?",
+                    [
+                        'inline_keyboard' => [
+                            [['text' => '🚫 Nonaktifkan', 'callback_data' => 'dp_deactivate:' . $productId]],
+                            [['text' => '❌ Batal', 'callback_data' => 'dp_cancel']],
+                        ],
+                    ]
+                );
+            }
+            return;
+        }
+
+        if (str_starts_with($data, 'dp_deactivate:')) {
+            $productId = (int) substr($data, 14);
+            $product = ProductService::find($productId);
+            if (!$product) {
+                $this->api->sendMessage($chatId, "❌ Produk tidak ditemukan.");
+                return;
+            }
+
+            try {
+                ProductService::save($productId, [
+                    'sku'            => $product['sku'],
+                    'barcode'        => $product['barcode'],
+                    'name'           => $product['name'],
+                    'category_id'    => $product['category_id'],
+                    'brand_id'       => $product['brand_id'],
+                    'cost_price'     => $product['cost_price'],
+                    'sell_price'     => $product['sell_price'],
+                    'min_stock'      => $product['min_stock'],
+                    'unit'           => $product['unit'],
+                    'description'    => $product['description'],
+                    'status'         => 'inactive',
+                    'existing_image' => $product['image_path'],
+                ], null, $userId);
+
+                $this->resetSession($tgUserId, $userId);
+                $this->api->sendMessage(
+                    $chatId,
+                    "🚫 *Produk dinonaktifkan*\n\n#{$product['id']} *{$product['name']}* tidak akan muncul di daftar produk, pencarian, maupun transaksi.\n\nKetik /produk untuk melihat daftar produk aktif."
+                );
+            } catch (Throwable $e) {
+                $this->api->sendMessage($chatId, "❌ Gagal menonaktifkan produk: " . $e->getMessage());
+            }
             return;
         }
 
