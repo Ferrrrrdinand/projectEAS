@@ -1,0 +1,17 @@
+# Rahasia — jangan pernah di-commit
+.env
+.env.*
+!.env.example
+
+# Log & upload runtime
+logs/*.log
+uploads/products/*
+uploads/receipts/*
+!uploads/.htaccess
+
+# Paket deploy lokal
+dist/
+
+# Editor / OS
+.DS_Store
+Thumbs.db

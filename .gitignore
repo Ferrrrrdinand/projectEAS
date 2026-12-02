@@ -1,9 +1,15 @@
-# Lindungi kredensial & token sensitif agar tidak ikut ter-push ke GitHub
-sparepart-store/config/database.php
-sparepart-store/config/telegram.php
+# Rahasia — JANGAN pernah di-commit
+sparepart-store/.env
+.env
 
 # Log & file upload runtime
 sparepart-store/logs/*.log
 sparepart-store/uploads/products/*
 sparepart-store/uploads/receipts/*
 !sparepart-store/uploads/.htaccess
+
+# Cache editor / OS
+.DS_Store
+Thumbs.db
+sparepart-store/.env.test*
+dist/

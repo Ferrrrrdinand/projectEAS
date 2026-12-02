@@ -18,7 +18,7 @@ class TelegramApi
     public function request(string $method, array $params = []): array
     {
         if ($this->token === '') {
-            return ['ok' => false, 'description' => 'Bot token belum dikonfigurasi di config/telegram.php'];
+            return ['ok' => false, 'description' => 'TELEGRAM_BOT_TOKEN belum dikonfigurasi di .env'];
         }
 
         $url = "https://api.telegram.org/bot{$this->token}/{$method}";
@@ -68,7 +68,7 @@ class TelegramApi
     public function setWebhook(): array
     {
         if ($this->webhookUrl === '') {
-            return ['ok' => false, 'description' => 'webhook_url belum diisi di config/telegram.php'];
+            return ['ok' => false, 'description' => 'TELEGRAM_WEBHOOK_URL belum diisi di .env'];
         }
         $params = ['url' => $this->webhookUrl];
         if ($this->webhookSecret !== '') {

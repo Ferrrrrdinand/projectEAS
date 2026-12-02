@@ -64,16 +64,18 @@ class ProductService
             return [];
         }
         $like = '%' . $kw . '%';
+        // Input angka diperlakukan sebagai ID produk agar pencarian lebih singkat.
+        $id = ctype_digit($kw) ? (int) $kw : 0;
         return Database::fetchAll(
             'SELECT p.id, p.sku, p.barcode, p.name, p.sell_price, p.cost_price, p.stock, p.min_stock, p.unit,
                     c.name AS category_name, b.name AS brand_name
              FROM products p
              JOIN categories c ON c.id = p.category_id
              JOIN brands b ON b.id = p.brand_id
-             WHERE p.status = "active" AND (p.sku = ? OR p.barcode = ? OR p.name LIKE ? OR p.sku LIKE ?)
-             ORDER BY (p.sku = ? OR p.barcode = ?) DESC, p.name ASC
+             WHERE p.status = "active" AND (p.id = ? OR p.sku = ? OR p.barcode = ? OR p.name LIKE ? OR p.sku LIKE ?)
+             ORDER BY (p.id = ? OR p.sku = ? OR p.barcode = ?) DESC, p.name ASC
              LIMIT ' . (int) $limit,
-            [$kw, $kw, $like, $like, $kw, $kw]
+            [$id, $kw, $kw, $like, $like, $id, $kw, $kw]
         );
     }
 

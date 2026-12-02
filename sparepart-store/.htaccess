@@ -1,26 +1,33 @@
-# Sparepart Store Management System — Apache Security & Routing
+# Sparepart Store Backend — Apache Security & Routing
 Options -Indexes
+DirectoryIndex index.php
 
 <IfModule mod_rewrite.c>
     RewriteEngine On
 
-    # Blokir akses langsung ke folder sensitif
-    RewriteRule ^(config|core|modules|database|logs|docs)/ - [F,L]
+    # Teruskan header Authorization ke PHP (beberapa shared hosting membuangnya)
+    RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
 
-    # Blokir file sensitif (.sql, .log, .md, .env, .example)
-    RewriteRule \.(sql|log|md|env|example\.php)$ - [F,L]
+    # Blokir akses langsung ke folder sensitif
+    RewriteRule ^(config|core|modules|database|logs|docs|scripts)/ - [F,L]
+
+    # Blokir file sensitif (.env, .sql, .log, .md, .example)
+    RewriteRule (^\.env|\.(env|sql|log|md|example|dist|ini))$ - [F,L]
 </IfModule>
 
 # Header keamanan dasar
 <IfModule mod_headers.c>
     Header set X-Content-Type-Options "nosniff"
-    Header set X-Frame-Options "SAMEORIGIN"
-    Header set X-XSS-Protection "1; mode=block"
+    Header set X-Frame-Options "DENY"
+    Header set Referrer-Policy "no-referrer"
 </IfModule>
 
-# Nonaktifkan eksekusi PHP di folder uploads
-<FilesMatch "\.(php|phtml|php3|php4|php5|phar)$">
-    <IfModule mod_authz_core.c>
-        # Hanya berlaku jika ditaruh di uploads/.htaccess, lihat juga uploads/.htaccess
-    </IfModule>
-</FilesMatch>
+# Jangan pernah sajikan file .env
+<Files ".env">
+    Require all denied
+</Files>
+
+# Nonaktifkan signature server bila didukung
+<IfModule mod_headers.c>
+    Header unset X-Powered-By
+</IfModule>

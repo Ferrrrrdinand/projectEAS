@@ -163,7 +163,7 @@ CREATE TABLE IF NOT EXISTS `transactions` (
     `customer_id` BIGINT UNSIGNED NULL,
     `user_id` BIGINT UNSIGNED NOT NULL,
     `cash_session_id` BIGINT UNSIGNED NULL,
-    `channel` ENUM('pos_web', 'telegram_bot') NOT NULL DEFAULT 'pos_web',
+    `channel` ENUM('pos_web', 'telegram_bot', 'api') NOT NULL DEFAULT 'pos_web',
     `subtotal` DECIMAL(15,2) NOT NULL DEFAULT 0.00,
     `discount_amount` DECIMAL(15,2) NOT NULL DEFAULT 0.00,
     `tax_amount` DECIMAL(15,2) NOT NULL DEFAULT 0.00,

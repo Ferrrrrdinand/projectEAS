@@ -13,13 +13,16 @@ class Database
     {
         if (self::$instance === null) {
             $cfg = require ROOT_PATH . '/config/database.php';
-            $dsn = sprintf(
-                'mysql:host=%s;port=%s;dbname=%s;charset=%s',
-                $cfg['host'],
-                $cfg['port'],
-                $cfg['database'],
-                $cfg['charset'] ?? 'utf8mb4'
-            );
+            $socket = trim((string) ($cfg['socket'] ?? ''));
+            $dsn = $socket !== ''
+                ? sprintf('mysql:unix_socket=%s;dbname=%s;charset=%s', $socket, $cfg['database'], $cfg['charset'] ?? 'utf8mb4')
+                : sprintf(
+                    'mysql:host=%s;port=%s;dbname=%s;charset=%s',
+                    $cfg['host'],
+                    $cfg['port'],
+                    $cfg['database'],
+                    $cfg['charset'] ?? 'utf8mb4'
+                );
 
             $options = [
                 PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,

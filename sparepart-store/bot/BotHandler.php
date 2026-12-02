@@ -28,6 +28,12 @@ class BotHandler
             $this->api->answerCallbackQuery((string) $update['callback_query']['id']);
         }
 
+        // Pendaftaran Owner pertama lewat chat: /daftar <TELEGRAM_REGISTER_CODE>
+        if (!$isCallback && preg_match('#^/daftar(?:\s+(.+))?$#i', $text, $m)) {
+            $this->handleRegistration($chatId, $tgUserId, $from, trim((string) ($m[1] ?? '')));
+            return;
+        }
+
         // Validasi pengguna terdaftar berdasarkan telegram_user_id
         $user = Database::fetchOne(
             'SELECT id, name, username, role, is_active FROM users WHERE telegram_user_id = ? LIMIT 1',
@@ -50,6 +56,9 @@ class BotHandler
         $mapButtons = [
             '🛒 Transaksi Baru' => '/jual',
             '🔍 Cari Produk'    => '/produk',
+            '➕ Tambah Produk'  => '/tambahproduk',
+            '✏️ Edit Produk'    => '/editproduk',
+            '📦 Stok Semua'     => '/stok',
             '📦 Cek Stok'       => '/stok',
             '📊 Laporan'        => '/laporan',
             '❌ Batal'          => '/batal',
@@ -67,15 +76,14 @@ class BotHandler
 
         if ($text === '/batal') {
             $this->resetSession($tgUserId, $userId);
-            $this->api->sendMessage($chatId, "❌ Proses transaksi dibatalkan dan keranjang dikosongkan.\nKetik /menu untuk kembali.");
+            $this->api->sendMessage($chatId, "❌ Proses dibatalkan.\nKetik /menu untuk kembali.");
             return;
         }
 
         if (str_starts_with($text, '/produk')) {
             $kw = trim(substr($text, 7));
             if ($kw === '') {
-                $this->setSession($tgUserId, $userId, 'quick_search_product', [], []);
-                $this->api->sendMessage($chatId, "🔍 Ketik nama produk, SKU, atau barcode yang ingin dicari:");
+                $this->sendProductList($chatId);
             } else {
                 $this->sendProductSearch($chatId, $kw, false);
             }
@@ -83,7 +91,7 @@ class BotHandler
         }
 
         if ($text === '/stok') {
-            $this->sendLowStockReport($chatId);
+            $this->sendStockList($chatId);
             return;
         }
 
@@ -102,7 +110,31 @@ class BotHandler
                 return;
             }
             $this->setSession($tgUserId, $userId, 'pos_search_product', [], []);
-            $this->api->sendMessage($chatId, "🛒 *Transaksi POS Baru*\nKetik *nama produk, SKU, atau barcode* untuk mencari barang (atau /batal):");
+            $this->api->sendMessage($chatId, "🛒 *Transaksi POS Baru*\nKetik *nomor ID, nama produk, SKU, atau barcode* untuk mencari barang (atau /batal):");
+            return;
+        }
+
+        if (str_starts_with($text, '/tambahproduk')) {
+            if (!in_array($role, ['owner', 'admin'], true)) {
+                $this->api->sendMessage($chatId, "⛔ Hanya Owner/Admin yang dapat menambah produk.");
+                return;
+            }
+            $this->startAddProduct($chatId, $tgUserId, $userId);
+            return;
+        }
+
+        if (str_starts_with($text, '/editproduk')) {
+            if (!in_array($role, ['owner', 'admin'], true)) {
+                $this->api->sendMessage($chatId, "⛔ Hanya Owner/Admin yang dapat mengubah produk.");
+                return;
+            }
+            $kw = trim(substr($text, 11));
+            $this->setSession($tgUserId, $userId, 'editprod_search', [], $kw !== '' ? ['search' => $kw] : []);
+            if ($kw !== '') {
+                $this->showEditProductChoices($chatId, $kw);
+            } else {
+                $this->api->sendMessage($chatId, "✏️ *Edit Produk*\n\nKetik *nomor ID, nama, atau SKU* produk yang ingin diubah (contoh: `6`):");
+            }
             return;
         }
 
@@ -114,6 +146,14 @@ class BotHandler
 
         // State Machine teks input
         $step = $session['current_step'] ?? 'idle';
+        if (str_starts_with($step, 'addprod_')) {
+            $this->handleAddProductStep($chatId, $tgUserId, $userId, $text, $session);
+            return;
+        }
+        if (str_starts_with($step, 'editprod_')) {
+            $this->handleEditProductStep($chatId, $tgUserId, $userId, $text, $session);
+            return;
+        }
         if ($step === 'quick_search_product') {
             $this->resetSession($tgUserId, $userId);
             $this->sendProductSearch($chatId, $text, false);
@@ -160,6 +200,11 @@ class BotHandler
     {
         $cart = json_decode($session['cart_json'] ?? '[]', true) ?: [];
 
+        if (str_starts_with($data, 'ap_') || str_starts_with($data, 'ep_')) {
+            $this->handleProductAdminCallback($chatId, $tgUserId, $userId, $data, $session);
+            return;
+        }
+
         if (str_starts_with($data, 'pick_prod:')) {
             $productId = (int) substr($data, 10);
             $product = ProductService::find($productId);
@@ -168,9 +213,7 @@ class BotHandler
                 return;
             }
             $this->setSession($tgUserId, $userId, 'pos_input_qty', $cart, ['selected_product_id' => $productId]);
-            $this->api->sendMessage(
-                $chatId,
-                "📦 *{$product['name']}*\nHarga: " . Helper::formatRupiah($product['sell_price']) . "\nStok tersedia: *{$product['stock']} {$product['unit']}*\n\nMasukkan *jumlah beli* (angka):"
+                        $this->api->sendMessage($chatId, "📦 *{$product['name']}* (`{$product['sku']}`)\nHarga: " . Helper::formatRupiah($product['sell_price']) . "\nStok tersedia: *{$product['stock']} {$product['unit']}*\n\nMasukkan *jumlah beli* (angka):"
             );
             return;
         }
@@ -258,20 +301,106 @@ class BotHandler
         }
     }
 
+    private function handleRegistration(int|string $chatId, int $tgUserId, array $from, string $givenCode): void
+    {
+        $cfg = require ROOT_PATH . '/config/telegram.php';
+        $expectedCode = trim((string) ($cfg['register_code'] ?? ''));
+
+        if ($expectedCode === '') {
+            $this->api->sendMessage($chatId, "⛔ Pendaftaran lewat chat dinonaktifkan (TELEGRAM_REGISTER_CODE kosong).");
+            return;
+        }
+        if ($givenCode === '' || !hash_equals($expectedCode, $givenCode)) {
+            $this->api->sendMessage($chatId, "⛔ Kode pendaftaran salah.\nFormat: `/daftar <kode>`");
+            return;
+        }
+
+        $count = Database::fetchOne('SELECT COUNT(*) AS total FROM users');
+        if ((int) ($count['total'] ?? 0) > 0) {
+            $this->api->sendMessage($chatId, "ℹ️ Owner pertama sudah terdaftar. Minta Owner menautkan Telegram ID Anda (`{$tgUserId}`) di menu Manajemen Pengguna melalui REST API.");
+            return;
+        }
+
+        $name = trim((string) (($from['first_name'] ?? '') . ' ' . ($from['last_name'] ?? ''))) ?: 'Owner';
+        $username = 'owner_' . $tgUserId;
+
+        try {
+            $newId = Database::insert(
+                'INSERT INTO users (name, username, password_hash, role, telegram_user_id, telegram_username, is_active)
+                 VALUES (?, ?, ?, "owner", ?, ?, 1)',
+                [
+                    $name,
+                    $username,
+                    password_hash(bin2hex(random_bytes(16)), PASSWORD_DEFAULT),
+                    $tgUserId,
+                    isset($from['username']) ? (string) $from['username'] : null,
+                ]
+            );
+            Logger::audit($newId, 'bootstrap_owner', 'users', $newId, null, ['telegram_user_id' => $tgUserId]);
+
+            $user = ['name' => $name, 'role' => 'owner'];
+            $this->api->sendMessage($chatId, "✅ *Pendaftaran berhasil!*\nAnda terdaftar sebagai *Owner* (ID: `{$newId}`).");
+            $this->sendMainMenu($chatId, $user);
+        } catch (Throwable $e) {
+            Logger::error('Gagal mendaftarkan owner via Telegram: ' . $e->getMessage());
+            $this->api->sendMessage($chatId, "❌ Pendaftaran gagal. Coba lagi atau hubungi administrator.");
+        }
+    }
+
     private function sendMainMenu(int|string $chatId, array $user): void
     {
         $storeName = Helper::getSetting('store_name', 'Sparepart Store');
-        $text = "🖥️ *{$storeName} — Bot Kasir*\nHalo, *{$user['name']}* (Role: `{$user['role']}`)\n\nPilih menu di bawah atau gunakan perintah:\n• /jual — Transaksi POS baru\n• /produk — Cari produk\n• /stok — Cek stok menipis\n• /laporan — Ringkasan harian\n• /batal — Batalkan transaksi";
+        $text = "🖥️ *{$storeName} — Bot Kasir*\nHalo, *{$user['name']}* (Role: `{$user['role']}`)\n\nPilih menu di bawah atau gunakan perintah:\n• /jual — Transaksi POS baru\n• /produk — Daftar & cari produk\n• /tambahproduk — Tambah produk baru\n• /editproduk — Ubah harga/stok/nama produk\n• /stok — Stok semua produk\n• /laporan — Ringkasan harian\n• /batal — Batalkan proses";
 
         $this->api->sendMessage($chatId, $text, [
             'keyboard'          => [
                 [['text' => '🛒 Transaksi Baru'], ['text' => '🔍 Cari Produk']],
-                [['text' => '📦 Cek Stok'], ['text' => '📊 Laporan']],
+                [['text' => '➕ Tambah Produk'], ['text' => '✏️ Edit Produk']],
+                [['text' => '📦 Stok Semua'], ['text' => '📊 Laporan']],
                 [['text' => '❌ Batal']],
             ],
             'resize_keyboard'   => true,
             'one_time_keyboard' => false,
         ]);
+    }
+
+    private function sendProductList(int|string $chatId): void
+    {
+        $products = ProductService::list(['status' => 'active']);
+        if (empty($products)) {
+            $this->api->sendMessage($chatId, "📦 Belum ada produk di database.");
+            return;
+        }
+
+        $lines = ["📦 *Daftar Produk* (" . count($products) . " barang)\n"];
+        foreach ($products as $p) {
+            $lines[] = "• #{$p['id']} *{$p['name']}*\n  SKU: `{$p['sku']}`\n  Harga: " . Helper::formatRupiah($p['sell_price']) . " | Stok: *{$p['stock']} {$p['unit']}*";
+        }
+        $lines[] = "\n🔍 Cari singkat pakai ID: `/produk 6`\nAtau nama/SKU: `/produk ram`";
+
+        $this->sendLongMessage($chatId, $lines);
+    }
+
+    /**
+     * Kirim banyak baris dengan memecah pesan agar tidak melebihi batas Telegram.
+     *
+     * @param string[] $lines
+     */
+    private function sendLongMessage(int|string $chatId, array $lines, int $maxBytes = 3500): void
+    {
+        $buffer = '';
+        foreach ($lines as $line) {
+            $candidate = $buffer === '' ? $line : $buffer . "\n" . $line;
+            if ($buffer !== '' && strlen($candidate) > $maxBytes) {
+                $this->api->sendMessage($chatId, $buffer);
+                $buffer = $line;
+                continue;
+            }
+            $buffer = $candidate;
+        }
+        if ($buffer !== '') {
+            $this->api->sendMessage($chatId, $buffer);
+        }
     }
 
     private function sendProductSearch(int|string $chatId, string $keyword, bool $forPos): void
@@ -285,7 +414,7 @@ class BotHandler
         $lines = ["🔍 *Hasil Pencarian:* `{$keyword}`\n"];
         $buttons = [];
         foreach ($products as $p) {
-            $lines[] = "• *{$p['name']}* (`{$p['sku']}`)\n  Harga: " . Helper::formatRupiah($p['sell_price']) . " | Stok: *{$p['stock']}*";
+            $lines[] = "• #{$p['id']} *{$p['name']}* (`{$p['sku']}`)\n  Harga: " . Helper::formatRupiah($p['sell_price']) . " | Stok: *{$p['stock']}*";
             if ($forPos && (int) $p['stock'] > 0) {
                 $buttons[] = [['text' => "➕ {$p['name']} (" . Helper::formatRupiah($p['sell_price']) . ")", 'callback_data' => 'pick_prod:' . $p['id']]];
             }
@@ -319,18 +448,38 @@ class BotHandler
         ]);
     }
 
-    private function sendLowStockReport(int|string $chatId): void
+    private function sendStockList(int|string $chatId): void
     {
-        $rows = ProductService::list(['low_stock' => true, 'status' => 'active', 'limit' => 15]);
+        $rows = ProductService::list(['status' => 'active']);
         if (empty($rows)) {
-            $this->api->sendMessage($chatId, "✅ Semua stok produk aman di atas batas minimum.");
+            $this->api->sendMessage($chatId, "📦 Belum ada produk di database.");
             return;
         }
-        $lines = ["⚠️ *Daftar Produk Stok Menipis:*"];
+
+        // Produk yang perlu perhatian (stok <= minimum) tampil paling atas.
+        usort($rows, function (array $a, array $b): int {
+            $aLow = (int) $a['stock'] <= (int) $a['min_stock'];
+            $bLow = (int) $b['stock'] <= (int) $b['min_stock'];
+            if ($aLow !== $bLow) {
+                return $aLow ? -1 : 1;
+            }
+            return strcmp((string) $a['name'], (string) $b['name']);
+        });
+
+        $lowCount = count(array_filter($rows, fn(array $r): bool => (int) $r['stock'] <= (int) $r['min_stock']));
+        $totalStock = array_sum(array_map(fn(array $r): int => (int) $r['stock'], $rows));
+
+        $lines = [
+            "📦 *Stok Semua Produk* (" . count($rows) . " barang)",
+            "Total unit: *{$totalStock}* | Perlu restock: *{$lowCount}*",
+            "⚠️ = stok ≤ minimum\n",
+        ];
         foreach ($rows as $r) {
-            $lines[] = "• *{$r['name']}* (`{$r['sku']}`) — Stok: *{$r['stock']}* (Min: {$r['min_stock']})";
+            $flag = (int) $r['stock'] <= (int) $r['min_stock'] ? ' ⚠️' : '';
+            $lines[] = "• #{$r['id']} *{$r['name']}*\n  SKU: `{$r['sku']}`\n  Stok: *{$r['stock']} {$r['unit']}* (min {$r['min_stock']}){$flag}";
         }
-        $this->api->sendMessage($chatId, implode("\n", $lines));
+
+        $this->sendLongMessage($chatId, $lines);
     }
 
     private function sendDailyReport(int|string $chatId): void
@@ -344,6 +493,519 @@ class BotHandler
             . "Laba Kotor: *" . Helper::formatRupiah($sum['gross_profit']) . "*\n"
             . "Pengeluaran: " . Helper::formatRupiah($sum['total_expenses']);
         $this->api->sendMessage($chatId, $text);
+    }
+
+    // -------------------------------------------------------------------
+    // Tambah produk (wizard)
+    // -------------------------------------------------------------------
+
+    private function startAddProduct(int|string $chatId, int $tgUserId, int $userId): void
+    {
+        $this->setSession($tgUserId, $userId, 'addprod_name', [], []);
+        $this->api->sendMessage(
+            $chatId,
+            "➕ *Tambah Produk Baru*\n\nLangkah 1/8 — Ketik *nama produk*.\nContoh: `Fan Casing 12cm`\n\nKetik /batal untuk membatalkan."
+        );
+    }
+
+    private function handleAddProductStep(int|string $chatId, int $tgUserId, int $userId, string $text, array $session): void
+    {
+        $step = (string) ($session['current_step'] ?? 'idle');
+        $temp = json_decode((string) ($session['temp_data_json'] ?? '{}'), true) ?: [];
+        $text = trim($text);
+
+        if ($text === '') {
+            $this->api->sendMessage($chatId, "⚠️ Input tidak boleh kosong.");
+            return;
+        }
+
+        switch ($step) {
+            case 'addprod_name':
+                if (mb_strlen($text) < 2) {
+                    $this->api->sendMessage($chatId, "⚠️ Nama produk minimal 2 karakter.");
+                    return;
+                }
+                $temp['name'] = $text;
+                $this->setSession($tgUserId, $userId, 'addprod_sku', [], $temp);
+                $this->api->sendMessage(
+                    $chatId,
+                    "Langkah 2/8 — Ketik *SKU* (kode unik barang).\nContoh: `FAN-12CM`\n\nKetik `-` agar SKU dibuat otomatis."
+                );
+                return;
+
+            case 'addprod_sku':
+                if ($text === '-') {
+                    $temp['sku'] = $this->generateSku();
+                } else {
+                    $sku = strtoupper((string) preg_replace('/\s+/', '-', $text));
+                    if ($sku === '') {
+                        $this->api->sendMessage($chatId, "⚠️ SKU tidak valid.");
+                        return;
+                    }
+                    if (Database::fetchOne('SELECT id FROM products WHERE sku = ? LIMIT 1', [$sku])) {
+                        $this->api->sendMessage($chatId, "⚠️ SKU `{$sku}` sudah dipakai. Ketik SKU lain atau `-` untuk otomatis.");
+                        return;
+                    }
+                    $temp['sku'] = $sku;
+                }
+                $this->showAddProductCategories($chatId, $tgUserId, $userId, $temp);
+                return;
+
+            case 'addprod_cost':
+                $cost = $this->parseNumber($text);
+                if ($cost === null) {
+                    $this->api->sendMessage($chatId, "⚠️ Harga beli harus berupa angka. Contoh: `25000`");
+                    return;
+                }
+                $temp['cost_price'] = $cost;
+                $this->setSession($tgUserId, $userId, 'addprod_sell', [], $temp);
+                $this->api->sendMessage($chatId, "Langkah 6/8 — Ketik *harga jual* (angka).\nContoh: `45000`");
+                return;
+
+            case 'addprod_sell':
+                $sell = $this->parseNumber($text);
+                if ($sell === null || $sell <= 0) {
+                    $this->api->sendMessage($chatId, "⚠️ Harga jual harus lebih dari 0. Contoh: `45000`");
+                    return;
+                }
+                $temp['sell_price'] = $sell;
+                $this->setSession($tgUserId, $userId, 'addprod_stock', [], $temp);
+                $this->api->sendMessage($chatId, "Langkah 7/8 — Ketik *stok awal* (angka).\nContoh: `20`");
+                return;
+
+            case 'addprod_stock':
+                $stock = $this->parseInt($text);
+                if ($stock === null) {
+                    $this->api->sendMessage($chatId, "⚠️ Stok harus berupa angka 0 atau lebih. Contoh: `20`");
+                    return;
+                }
+                $temp['stock'] = $stock;
+                $this->setSession($tgUserId, $userId, 'addprod_min', [], $temp);
+                $this->api->sendMessage($chatId, "Langkah 8/8 — Ketik *stok minimum* (batas peringatan restock).\nKetik `-` untuk default 5.");
+                return;
+
+            case 'addprod_min':
+                if ($text === '-') {
+                    $temp['min_stock'] = 5;
+                } else {
+                    $min = $this->parseInt($text);
+                    if ($min === null) {
+                        $this->api->sendMessage($chatId, "⚠️ Stok minimum harus berupa angka. Ketik `-` untuk default 5.");
+                        return;
+                    }
+                    $temp['min_stock'] = $min;
+                }
+                $this->setSession($tgUserId, $userId, 'addprod_confirm', [], $temp);
+                $this->sendAddProductSummary($chatId, $temp);
+                return;
+
+            case 'addprod_confirm':
+                $this->api->sendMessage($chatId, "Tekan tombol *✅ Simpan* atau *❌ Batal* pada ringkasan di atas.");
+                return;
+        }
+
+        $this->resetSession($tgUserId, $userId);
+        $this->api->sendMessage($chatId, "⚠️ Sesi tambah produk tidak dikenal. Ketik /tambahproduk untuk mulai lagi.");
+    }
+
+    private function showAddProductCategories(int|string $chatId, int $tgUserId, int $userId, array $temp): void
+    {
+        $categories = CategoryBrandService::listCategories(true);
+        if (empty($categories)) {
+            $this->resetSession($tgUserId, $userId);
+            $this->api->sendMessage($chatId, "❌ Belum ada kategori. Tambahkan kategori lewat API lebih dulu.");
+            return;
+        }
+
+        $this->setSession($tgUserId, $userId, 'addprod_category', [], $temp);
+
+        $buttons = [];
+        $row = [];
+        foreach ($categories as $c) {
+            $row[] = ['text' => (string) $c['name'], 'callback_data' => 'ap_cat:' . (int) $c['id']];
+            if (count($row) === 2) {
+                $buttons[] = $row;
+                $row = [];
+            }
+        }
+        if ($row !== []) {
+            $buttons[] = $row;
+        }
+        $buttons[] = [['text' => '❌ Batal', 'callback_data' => 'ap_cancel']];
+
+        $this->api->sendMessage($chatId, "Langkah 3/8 — Pilih *kategori* produk:", ['inline_keyboard' => $buttons]);
+    }
+
+    private function showAddProductBrands(int|string $chatId, int $tgUserId, int $userId, array $temp): void
+    {
+        $brands = CategoryBrandService::listBrands(true);
+        if (empty($brands)) {
+            $this->resetSession($tgUserId, $userId);
+            $this->api->sendMessage($chatId, "❌ Belum ada brand. Tambahkan brand lewat API lebih dulu.");
+            return;
+        }
+
+        $this->setSession($tgUserId, $userId, 'addprod_brand', [], $temp);
+
+        $buttons = [];
+        $row = [];
+        foreach ($brands as $b) {
+            $row[] = ['text' => (string) $b['name'], 'callback_data' => 'ap_brand:' . (int) $b['id']];
+            if (count($row) === 2) {
+                $buttons[] = $row;
+                $row = [];
+            }
+        }
+        if ($row !== []) {
+            $buttons[] = $row;
+        }
+        $buttons[] = [['text' => '❌ Batal', 'callback_data' => 'ap_cancel']];
+
+        $this->api->sendMessage($chatId, "Langkah 4/8 — Pilih *merek/brand*:", ['inline_keyboard' => $buttons]);
+    }
+
+    private function sendAddProductSummary(int|string $chatId, array $temp): void
+    {
+        $text = "📋 *Ringkasan Produk Baru*\n\n"
+            . "Nama: *{$temp['name']}*\n"
+            . "SKU: `{$temp['sku']}`\n"
+            . "Kategori: {$temp['category_name']}\n"
+            . "Merek: {$temp['brand_name']}\n"
+            . "Harga beli: " . Helper::formatRupiah((float) $temp['cost_price']) . "\n"
+            . "Harga jual: " . Helper::formatRupiah((float) $temp['sell_price']) . "\n"
+            . "Stok awal: *{$temp['stock']}*\n"
+            . "Stok minimum: {$temp['min_stock']}\n\n"
+            . "Simpan produk ini?";
+
+        $this->api->sendMessage($chatId, $text, [
+            'inline_keyboard' => [
+                [
+                    ['text' => '✅ Simpan', 'callback_data' => 'ap_save'],
+                    ['text' => '❌ Batal', 'callback_data' => 'ap_cancel'],
+                ],
+            ],
+        ]);
+    }
+
+    // -------------------------------------------------------------------
+    // Edit produk (wizard)
+    // -------------------------------------------------------------------
+
+    private function showEditProductChoices(int|string $chatId, string $keyword): void
+    {
+        $rows = ProductService::searchForPos($keyword, 8);
+        if (empty($rows)) {
+            $this->api->sendMessage($chatId, "🔍 Produk `{$keyword}` tidak ditemukan. Coba nama/SKU lain atau lihat /produk.");
+            return;
+        }
+
+        $buttons = [];
+        foreach ($rows as $r) {
+            $buttons[] = [[
+                'text'          => '#' . (int) $r['id'] . ' ' . (string) $r['name'],
+                'callback_data' => 'ep_pick:' . (int) $r['id'],
+            ]];
+        }
+        $buttons[] = [['text' => '❌ Batal', 'callback_data' => 'ep_cancel']];
+
+        $this->api->sendMessage($chatId, "Pilih produk yang ingin diedit:", ['inline_keyboard' => $buttons]);
+    }
+
+    private function showEditProductMenu(int|string $chatId, array $p): void
+    {
+        $text = "✏️ *Edit Produk*\n\n"
+            . "#{$p['id']} *{$p['name']}*\n"
+            . "SKU: `{$p['sku']}`\n"
+            . "Harga beli: " . Helper::formatRupiah((float) $p['cost_price']) . "\n"
+            . "Harga jual: " . Helper::formatRupiah((float) $p['sell_price']) . "\n"
+            . "Stok: *{$p['stock']} {$p['unit']}* (min {$p['min_stock']})\n\n"
+            . "Pilih yang ingin diubah:";
+
+        $this->api->sendMessage($chatId, $text, [
+            'inline_keyboard' => [
+                [
+                    ['text' => '💰 Harga Jual', 'callback_data' => 'ep_field:sell'],
+                    ['text' => '💵 Harga Beli', 'callback_data' => 'ep_field:cost'],
+                ],
+                [
+                    ['text' => '📦 Stok', 'callback_data' => 'ep_field:stock'],
+                    ['text' => '📉 Stok Minimum', 'callback_data' => 'ep_field:min'],
+                ],
+                [['text' => '📝 Nama Produk', 'callback_data' => 'ep_field:name']],
+                [['text' => '❌ Batal', 'callback_data' => 'ep_cancel']],
+            ],
+        ]);
+    }
+
+    private function handleEditProductStep(int|string $chatId, int $tgUserId, int $userId, string $text, array $session): void
+    {
+        $step = (string) ($session['current_step'] ?? 'idle');
+        $temp = json_decode((string) ($session['temp_data_json'] ?? '{}'), true) ?: [];
+        $text = trim($text);
+
+        if ($step === 'editprod_search' || $step === 'editprod_pick') {
+            if ($text === '') {
+                $this->api->sendMessage($chatId, "⚠️ Ketik nomor ID, nama, atau SKU produk.");
+                return;
+            }
+            $this->showEditProductChoices($chatId, $text);
+            return;
+        }
+
+        if ($step !== 'editprod_input') {
+            $this->resetSession($tgUserId, $userId);
+            $this->api->sendMessage($chatId, "⚠️ Sesi edit produk berakhir. Ketik /editproduk untuk mulai lagi.");
+            return;
+        }
+
+        $productId = (int) ($temp['edit_product_id'] ?? 0);
+        $field = (string) ($temp['edit_field'] ?? '');
+        $product = ProductService::find($productId);
+        if (!$product) {
+            $this->resetSession($tgUserId, $userId);
+            $this->api->sendMessage($chatId, "❌ Produk tidak ditemukan. Ketik /editproduk untuk mulai lagi.");
+            return;
+        }
+
+        try {
+            if ($field === 'stock') {
+                $newStock = $this->parseInt($text);
+                if ($newStock === null) {
+                    $this->api->sendMessage($chatId, "⚠️ Stok baru harus berupa angka 0 atau lebih.");
+                    return;
+                }
+                $diff = $newStock - (int) $product['stock'];
+                if ($diff === 0) {
+                    $this->api->sendMessage($chatId, "ℹ️ Stok sudah *{$newStock}*, tidak ada perubahan. Ketik angka lain atau /batal.");
+                    return;
+                }
+                InventoryService::adjustStock($productId, 'adjustment', $diff, 'Edit stok via bot', $userId, 'manual', null);
+            } else {
+                $merged = [
+                    'sku'            => $product['sku'],
+                    'barcode'        => $product['barcode'],
+                    'name'           => $product['name'],
+                    'category_id'    => $product['category_id'],
+                    'brand_id'       => $product['brand_id'],
+                    'cost_price'     => $product['cost_price'],
+                    'sell_price'     => $product['sell_price'],
+                    'min_stock'      => $product['min_stock'],
+                    'unit'           => $product['unit'],
+                    'description'    => $product['description'],
+                    'status'         => $product['status'],
+                    'existing_image' => $product['image_path'],
+                ];
+
+                if ($field === 'name') {
+                    if (mb_strlen($text) < 2) {
+                        $this->api->sendMessage($chatId, "⚠️ Nama produk minimal 2 karakter.");
+                        return;
+                    }
+                    $merged['name'] = $text;
+                } elseif ($field === 'sell' || $field === 'cost') {
+                    $value = $this->parseNumber($text);
+                    if ($value === null || ($field === 'sell' && $value <= 0)) {
+                        $this->api->sendMessage($chatId, "⚠️ Harga harus berupa angka. Contoh: `45000`");
+                        return;
+                    }
+                    $merged[$field === 'sell' ? 'sell_price' : 'cost_price'] = $value;
+                } elseif ($field === 'min') {
+                    $value = $this->parseInt($text);
+                    if ($value === null) {
+                        $this->api->sendMessage($chatId, "⚠️ Stok minimum harus berupa angka 0 atau lebih.");
+                        return;
+                    }
+                    $merged['min_stock'] = $value;
+                } else {
+                    $this->resetSession($tgUserId, $userId);
+                    $this->api->sendMessage($chatId, "⚠️ Jenis perubahan tidak dikenal. Ketik /editproduk.");
+                    return;
+                }
+
+                ProductService::save($productId, $merged, null, $userId);
+            }
+
+            $fresh = ProductService::find($productId);
+            $this->resetSession($tgUserId, $userId);
+            $this->api->sendMessage(
+                $chatId,
+                "✅ *Produk diperbarui*\n\n"
+                . "#{$fresh['id']} *{$fresh['name']}*\n"
+                . "SKU: `{$fresh['sku']}`\n"
+                . "Harga beli: " . Helper::formatRupiah((float) $fresh['cost_price']) . "\n"
+                . "Harga jual: " . Helper::formatRupiah((float) $fresh['sell_price']) . "\n"
+                . "Stok: *{$fresh['stock']} {$fresh['unit']}* (min {$fresh['min_stock']})\n\n"
+                . "Ketik /editproduk untuk ubah lagi atau /produk untuk melihat daftar."
+            );
+        } catch (Throwable $e) {
+            $this->api->sendMessage($chatId, "❌ Gagal menyimpan perubahan: " . $e->getMessage());
+        }
+    }
+
+    private function handleProductAdminCallback(int|string $chatId, int $tgUserId, int $userId, string $data, array $session): void
+    {
+        $step = (string) ($session['current_step'] ?? 'idle');
+        $temp = json_decode((string) ($session['temp_data_json'] ?? '{}'), true) ?: [];
+
+        if ($data === 'ap_cancel' || $data === 'ep_cancel') {
+            $this->resetSession($tgUserId, $userId);
+            $this->api->sendMessage($chatId, "❌ Dibatalkan.");
+            return;
+        }
+
+        // --- tambah produk ---
+        if (str_starts_with($data, 'ap_cat:')) {
+            if ($step !== 'addprod_category') {
+                $this->api->sendMessage($chatId, "⚠️ Sesi tambah produk sudah tidak aktif. Ketik /tambahproduk.");
+                return;
+            }
+            $categoryId = (int) substr($data, 7);
+            $category = Database::fetchOne('SELECT id, name FROM categories WHERE id = ? LIMIT 1', [$categoryId]);
+            if (!$category) {
+                $this->api->sendMessage($chatId, "❌ Kategori tidak ditemukan.");
+                return;
+            }
+            $temp['category_id'] = $categoryId;
+            $temp['category_name'] = (string) $category['name'];
+            $this->showAddProductBrands($chatId, $tgUserId, $userId, $temp);
+            return;
+        }
+
+        if (str_starts_with($data, 'ap_brand:')) {
+            if ($step !== 'addprod_brand') {
+                $this->api->sendMessage($chatId, "⚠️ Sesi tambah produk sudah tidak aktif. Ketik /tambahproduk.");
+                return;
+            }
+            $brandId = (int) substr($data, 9);
+            $brand = Database::fetchOne('SELECT id, name FROM brands WHERE id = ? LIMIT 1', [$brandId]);
+            if (!$brand) {
+                $this->api->sendMessage($chatId, "❌ Merek tidak ditemukan.");
+                return;
+            }
+            $temp['brand_id'] = $brandId;
+            $temp['brand_name'] = (string) $brand['name'];
+            $this->setSession($tgUserId, $userId, 'addprod_cost', [], $temp);
+            $this->api->sendMessage($chatId, "Langkah 5/8 — Ketik *harga beli* (angka, tanpa titik).\nContoh: `25000`");
+            return;
+        }
+
+        if ($data === 'ap_save') {
+            if ($step !== 'addprod_confirm') {
+                $this->api->sendMessage($chatId, "⚠️ Sesi tambah produk sudah tidak aktif. Ketik /tambahproduk.");
+                return;
+            }
+
+            $required = ['name', 'sku', 'category_id', 'brand_id', 'cost_price', 'sell_price', 'stock', 'min_stock'];
+            foreach ($required as $key) {
+                if (!isset($temp[$key]) || $temp[$key] === '') {
+                    $this->api->sendMessage($chatId, "⚠️ Data belum lengkap ({$key}). Ketik /tambahproduk untuk mulai lagi.");
+                    return;
+                }
+            }
+
+            try {
+                $newId = ProductService::save(null, [
+                    'sku'         => (string) $temp['sku'],
+                    'name'        => (string) $temp['name'],
+                    'category_id' => (int) $temp['category_id'],
+                    'brand_id'    => (int) $temp['brand_id'],
+                    'cost_price'  => (float) $temp['cost_price'],
+                    'sell_price'  => (float) $temp['sell_price'],
+                    'stock'       => (int) $temp['stock'],
+                    'min_stock'   => (int) $temp['min_stock'],
+                    'unit'        => 'pcs',
+                    'description' => '',
+                    'status'      => 'active',
+                ], null, $userId);
+
+                $product = ProductService::find($newId);
+                $this->resetSession($tgUserId, $userId);
+                $this->api->sendMessage(
+                    $chatId,
+                    "✅ *Produk berhasil ditambahkan*\n\n"
+                    . "#{$product['id']} *{$product['name']}*\n"
+                    . "SKU: `{$product['sku']}`\n"
+                    . "Harga jual: " . Helper::formatRupiah((float) $product['sell_price']) . "\n"
+                    . "Stok: *{$product['stock']} pcs*\n\n"
+                    . "Ketik /tambahproduk untuk menambah lagi atau /produk untuk melihat daftar."
+                );
+            } catch (Throwable $e) {
+                $this->api->sendMessage($chatId, "❌ Gagal menyimpan produk: " . $e->getMessage());
+            }
+            return;
+        }
+
+        // --- edit produk ---
+        if (str_starts_with($data, 'ep_pick:')) {
+            $productId = (int) substr($data, 8);
+            $product = ProductService::find($productId);
+            if (!$product) {
+                $this->api->sendMessage($chatId, "❌ Produk tidak ditemukan.");
+                return;
+            }
+            $this->setSession($tgUserId, $userId, 'editprod_menu', [], ['edit_product_id' => $productId]);
+            $this->showEditProductMenu($chatId, $product);
+            return;
+        }
+
+        if (str_starts_with($data, 'ep_field:')) {
+            if ($step !== 'editprod_menu') {
+                $this->api->sendMessage($chatId, "⚠️ Sesi edit produk sudah tidak aktif. Ketik /editproduk.");
+                return;
+            }
+            $field = substr($data, 9);
+            if (!in_array($field, ['name', 'sell', 'cost', 'stock', 'min'], true)) {
+                $this->api->sendMessage($chatId, "⚠️ Pilihan tidak valid.");
+                return;
+            }
+
+            $productId = (int) ($temp['edit_product_id'] ?? 0);
+            if ($productId <= 0) {
+                $this->api->sendMessage($chatId, "⚠️ Produk tidak dikenal. Ketik /editproduk.");
+                return;
+            }
+
+            $temp['edit_field'] = $field;
+            $this->setSession($tgUserId, $userId, 'editprod_input', [], $temp);
+
+            $prompts = [
+                'name'  => "Ketik *nama baru* produk:",
+                'sell'  => "Ketik *harga jual baru* (angka). Contoh: `45000`",
+                'cost'  => "Ketik *harga beli baru* (angka). Contoh: `25000`",
+                'stock' => "Ketik *jumlah stok baru* (total, bukan tambahan). Contoh: `20`",
+                'min'   => "Ketik *stok minimum baru*. Contoh: `5`",
+            ];
+            $this->api->sendMessage($chatId, $prompts[$field] . "\n\n/batal untuk membatalkan.");
+            return;
+        }
+
+        $this->api->sendMessage($chatId, "⚠️ Aksi tidak dikenal.");
+    }
+
+    private function generateSku(): string
+    {
+        for ($i = 0; $i < 5; $i++) {
+            $sku = 'P-' . strtoupper(bin2hex(random_bytes(3)));
+            if (!Database::fetchOne('SELECT id FROM products WHERE sku = ? LIMIT 1', [$sku])) {
+                return $sku;
+            }
+        }
+        return 'P-' . date('ymdHis');
+    }
+
+    private function parseNumber(string $input): ?float
+    {
+        $clean = preg_replace('/[^0-9]/', '', $input);
+        if ($clean === null || $clean === '') {
+            return null;
+        }
+        return (float) $clean;
+    }
+
+    private function parseInt(string $input): ?int
+    {
+        $number = $this->parseNumber($input);
+        return $number === null ? null : (int) $number;
     }
 
     private function getSession(int $tgUserId, int $userId): array

@@ -147,7 +147,8 @@ class PosService
             $customerId = !empty($options['customer_id']) ? (int) $options['customer_id'] : null;
             $openSession = self::getOpenCashSession($userId);
             $cashSessionId = $openSession ? (int) $openSession['id'] : null;
-            $channel = ($options['channel'] ?? 'pos_web') === 'telegram_bot' ? 'telegram_bot' : 'pos_web';
+            $requestedChannel = (string) ($options['channel'] ?? 'pos_web');
+            $channel = in_array($requestedChannel, ['pos_web', 'telegram_bot', 'api'], true) ? $requestedChannel : 'pos_web';
 
             $transactionId = Database::insert(
                 'INSERT INTO transactions
