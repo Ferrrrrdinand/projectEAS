@@ -647,6 +647,8 @@ Hak akses: `/tambahproduk`, `/editproduk`, `/hapusproduk`, dan `/laporan` hanya 
 
 Keamanan webhook:
 
+- Webhook didaftarkan lewat `php scripts/set_webhook.php` dengan `allowed_updates: ["message", "callback_query"]`.
+  Tanpa `callback_query`, Telegram tidak mengirim klik tombol inline (kategori/merek/edit/hapus) sehingga tombol terlihat mati.
 - Header `X-Telegram-Bot-Api-Secret-Token` harus sama dengan `TELEGRAM_WEBHOOK_SECRET` (jika diisi); jika tidak cocok, HTTP 403.
 - `update_id` disimpan di `bot_logs`; update duplikat diabaikan (`Duplicate ignored`).
 - Hanya user dengan `telegram_user_id` terdaftar & `is_active=1` yang dilayani.

@@ -70,7 +70,11 @@ class TelegramApi
         if ($this->webhookUrl === '') {
             return ['ok' => false, 'description' => 'TELEGRAM_WEBHOOK_URL belum diisi di .env'];
         }
-        $params = ['url' => $this->webhookUrl];
+        // callback_query wajib didaftarkan; tanpa ini Telegram tidak mengirim tombol inline.
+        $params = [
+            'url'             => $this->webhookUrl,
+            'allowed_updates' => ['message', 'callback_query'],
+        ];
         if ($this->webhookSecret !== '') {
             $params['secret_token'] = $this->webhookSecret;
         }
